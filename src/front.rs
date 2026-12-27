@@ -5,99 +5,53 @@ pub(super) fn symbol(code: u32) -> RichText {
 }
 
 impl App {
-    pub fn tabs(&mut self, ui: &mut Ui) {
-        let pages = [
-            (Page::Watch, "Matches"),
-            (Page::Table, "Standings"),
-            (Page::Teams, "My Teams"),
-            (Page::Guide, "Live TV"),
-            (Page::Settings, "Settings"),
-        ];
-        ui.horizontal(|ui| {
-            if ui.available_width() > 620. {
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(26.), Sense::hover());
-                style::logo(ui, r);
-                ui.strong("SportsHub");
-                ui.add_space(15.);
-            }
-            if ui.available_width() < 455. {
-                ui.menu_button("☰  Menu", |ui| {
-                    for (page, label) in pages {
-                        if ui.selectable_label(self.page == page, label).clicked() {
-                            self.go(page);
-                            ui.close_menu()
-                        }
-                    }
-                });
-                ui.strong(
-                    pages
-                        .iter()
-                        .find(|(p, _)| self.page == *p)
-                        .map(|x| x.1)
-                        .unwrap_or("Profile"),
-                );
-            } else {
-                for (page, label) in pages {
-                    if ui.selectable_label(self.page == page, label).clicked() {
-                        self.go(page)
-                    }
-                }
-            }
-        });
-        ui.separator();
-    }
     pub fn window_strip(&mut self, ctx: &Context) {
         TopBottomPanel::top("window")
             .show_separator_line(false)
-            .frame(Frame::NONE.inner_margin(Margin::symmetric(14, 4)))
+            .frame(Frame::NONE.inner_margin(Margin::symmetric(10, 3)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().button_padding = vec2(7., 2.);
                     ui.spacing_mut().item_spacing.x = 6.;
-                    if ui
-                        .add_enabled(
-                            self.dialog.is_some() || !self.prev.is_empty(),
-                            Button::new(symbol(0xe76b)).frame(false),
-                        )
-                        .on_hover_text("Back")
-                        .clicked()
-                    {
-                        if self.dialog.take().is_none() {
-                            if let Some(p) = self.prev.pop() {
-                                self.next.push(self.page);
-                                self.page = p;
-                                if p == Page::Watch {
-                                    self.request_scores(false)
-                                }
-                            }
+
+                    for (page, label) in [(Page::Watch, "Matches"), (Page::Settings, "Settings")] {
+                        let active = page == self.page;
+                        let (r, hit) = ui.allocate_exact_size(vec2(70., 31.), Sense::click());
+                        let color = if active || hit.hovered() {
+                            self.ink()
+                        } else {
+                            Color32::from_gray(170)
+                        };
+                        ui.painter().text(
+                            r.center(),
+                            Align2::CENTER_CENTER,
+                            label,
+                            FontId::proportional(15.),
+                            color,
+                        );
+                        if active {
+                            ui.painter().line_segment(
+                                [
+                                    r.left_bottom() + vec2(6., 0.),
+                                    r.right_bottom() - vec2(6., 0.),
+                                ],
+                                Stroke::new(2f32, self.ink()),
+                            );
+                        }
+                        if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() && !active {
+                            self.page = page;
+                            self.reveal = false;
+                            self.search.clear();
                         }
                     }
-                    if ui
-                        .add_enabled(
-                            !self.next.is_empty(),
-                            Button::new(symbol(0xe76c)).frame(false),
-                        )
-                        .on_hover_text("Forward")
-                        .clicked()
-                    {
-                        if let Some(p) = self.next.pop() {
-                            self.prev.push(self.page);
-                            self.page = p;
-                            if p == Page::Watch {
-                                self.request_scores(false)
-                            }
-                        }
-                    }
-                    if ui
-                        .add(Button::new(symbol(0xe72c)).frame(false))
-                        .on_hover_text("Refresh")
-                        .clicked()
+                    if self.page == Page::Watch
+                        && ui
+                            .add(Button::new(symbol(0xe72c)).frame(false))
+                            .on_hover_text("Refresh")
+                            .clicked()
                     {
                         self.refresh();
                         self.sources();
-                        if self.page == Page::Table {
-                            self.load_table()
-                        }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         for (i, col) in [0xff605c, 0xffbd44, 0x36ce59].iter().enumerate() {
@@ -114,14 +68,6 @@ impl App {
                                 })
                             }
                         }
-                        if ui.available_width() > 65.
-                            && ui
-                                .add(Button::new(symbol(0xe77b)).frame(false))
-                                .on_hover_text("Profile")
-                                .clicked()
-                        {
-                            self.go(Page::Account)
-                        }
                         let drag = ui.allocate_response(
                             vec2(ui.available_width(), 22.),
                             Sense::click_and_drag(),
@@ -137,41 +83,5 @@ impl App {
                     });
                 });
             });
-    }
-    pub fn account_page(&mut self, ui: &mut Ui) {
-        ScrollArea::vertical().show(ui, |ui| {
-            ui.heading("Profile");
-            ui.add_space(12.);
-            glass::glass().fill(self.paper()).show(ui, |ui| {
-                ui.set_width((ui.available_width() - 8.).min(660.));
-                ui.heading(if self.source.configured() {
-                    if self.source.xtream {
-                        "Xtream Codes"
-                    } else {
-                        "M3U playlist"
-                    }
-                } else {
-                    "Local profile"
-                });
-                ui.label(&self.account);
-                ui.label(format!(
-                    "{} followed teams    ·    {} channels",
-                    self.fav.len(),
-                    self.channels.len()
-                ));
-                ui.label(&self.guide_status);
-                ui.horizontal_wrapped(|ui| {
-                    for (page, name) in [
-                        (Page::Teams, "My Teams"),
-                        (Page::Guide, "Live TV"),
-                        (Page::Settings, "Settings"),
-                    ] {
-                        if ui.button(name).clicked() {
-                            self.go(page)
-                        }
-                    }
-                });
-            });
-        });
     }
 }

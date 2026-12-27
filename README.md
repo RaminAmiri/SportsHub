@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.14.0
+
+The window bar contains Matches and Settings. Choose My teams in the league filter, or select a league to open its standings. Channels is available in Matches after IPTV setup. Hide scores and Appearance are in Settings.
+
 ## Version 0.13.0
 
 Matches combines the schedule and live scores. Select a competition or date to filter games. Click a game for details or playback, or right-click for channel options. Follow teams in Standings. The schedule displays logos and scores only. Match photography, player portraits and lineup views have been removed.

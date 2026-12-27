@@ -126,10 +126,6 @@ enum Msg {
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Watch,
-    Account,
-    Table,
-    Guide,
-    Teams,
     Settings,
 }
 mod front;
@@ -153,8 +149,9 @@ struct App {
     league: usize,
     filter: Option<usize>,
     page: Page,
-    prev: Vec<Page>,
-    next: Vec<Page>,
+    favorites_only: bool,
+    show_table: bool,
+    show_channels: bool,
     date: NaiveDate,
     fav: HashSet<String>,
     pins: HashMap<String, String>,
@@ -258,8 +255,9 @@ impl App {
             league: 0,
             filter: None,
             page: Page::Watch,
-            prev: vec![],
-            next: vec![],
+            favorites_only: false,
+            show_table: false,
+            show_channels: false,
             date: today(),
             fav: serde_json::from_value(p["teams"].clone()).unwrap_or_default(),
             pins: serde_json::from_value(p["pins"].clone()).unwrap_or_default(),
@@ -542,20 +540,6 @@ impl App {
             }
             let _ = tx.send(Msg::Table(l, v));
         });
-    }
-    fn go(&mut self, page: Page) {
-        if self.page != page {
-            self.prev.push(self.page);
-            self.page = page;
-            self.next.clear();
-            self.search.clear();
-        }
-        if page == Page::Watch {
-            self.request_scores(false);
-        }
-        if page == Page::Table {
-            self.load_table()
-        }
     }
     fn follow(&mut self, k: String) {
         if !self.fav.remove(&k) {
@@ -984,17 +968,23 @@ impl App {
     fn filters(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
             ComboBox::from_id_salt("league-select")
-                .selected_text(self.filter.map(|l| LEAGUES[l].0).unwrap_or("All leagues"))
+                .selected_text(if self.favorites_only {
+                    "My teams"
+                } else {
+                    self.filter.map(|l| LEAGUES[l].0).unwrap_or("All leagues")
+                })
                 .width(132.)
                 .show_ui(ui, |ui| {
-                    let mut chosen = self.filter;
-                    ui.selectable_value(&mut chosen, None, "All leagues");
+                    let mut chosen = (self.filter, self.favorites_only);
+                    ui.selectable_value(&mut chosen, (None, false), "All leagues");
+                    ui.selectable_value(&mut chosen, (None, true), "My teams");
+                    ui.separator();
                     for (l, (name, _)) in LEAGUES.iter().enumerate() {
-                        ui.selectable_value(&mut chosen, Some(l), *name);
+                        ui.selectable_value(&mut chosen, (Some(l), false), *name);
                     }
-                    if chosen != self.filter {
-                        self.filter = chosen;
-                        self.refresh()
+                    if chosen != (self.filter, self.favorites_only) {
+                        (self.filter, self.favorites_only) = chosen;
+                        self.request_scores(false);
                     }
                 });
             if ui.button("‹").clicked() {
@@ -1010,25 +1000,21 @@ impl App {
                 self.date = today();
                 self.refresh()
             }
-            if ui
-                .button(if self.hide {
-                    "Show scores"
-                } else {
-                    "Hide scores"
-                })
-                .clicked()
-            {
-                self.hide = !self.hide;
-                self.save_config()
+            if let Some(l) = self.filter.filter(|&l| !individual(l)) {
+                if ui.button("Standings").clicked() {
+                    self.league = l;
+                    self.show_table = true;
+                    self.load_table();
+                }
             }
-            if ui.available_width() > 155. {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if self.busy {
-                        ui.spinner();
-                    } else {
-                        ui.small(&self.status);
-                    }
-                });
+            if self.source.configured() && ui.button("Channels").clicked() {
+                self.search.clear();
+                self.show_channels = true;
+            }
+            if self.busy {
+                ui.spinner();
+            } else if self.status.contains("unavailable") {
+                ui.weak("!").on_hover_text(&self.status);
             }
         });
     }
@@ -1041,8 +1027,7 @@ impl App {
             .games
             .iter()
             .filter(|g| {
-                self.filter.is_none_or(|l| g.l == l)
-                    && (self.page != Page::Teams || self.favorite(g))
+                self.filter.is_none_or(|l| g.l == l) && (!self.favorites_only || self.favorite(g))
             })
             .cloned()
             .collect();
@@ -1051,7 +1036,7 @@ impl App {
                 "feed",
                 self.date,
                 self.filter,
-                self.page == Page::Teams,
+                self.favorites_only,
             ));
             if self.start.elapsed().as_millis() < 320 {
                 scroll.vertical_scroll_offset(0.)
@@ -1061,8 +1046,8 @@ impl App {
         }
         .auto_shrink(false)
         .show(ui, |ui| {
-            if self.page == Page::Teams && self.fav.is_empty() {
-                ui.heading("Follow a team from Standings to see its upcoming games.");
+            if self.favorites_only && self.fav.is_empty() {
+                ui.heading("Choose a league and open Standings to follow a team.");
             }
             if compact {
                 self.filters(ui);
@@ -1090,7 +1075,7 @@ impl App {
                             2 => g.state == 0 && d == 1,
                             3 => g.state == 0 && d == 2,
                             4 => d == 0 && g.state == 2,
-                            _ => self.page == Page::Teams && d > 2 && g.state == 0,
+                            _ => self.favorites_only && d > 2 && g.state == 0,
                         }
                     })
                     .collect();
@@ -1107,25 +1092,16 @@ impl App {
                     self.fixture_row(ui, g, false)
                 }
             }
-            if count == 0 && !self.busy && !(self.page == Page::Teams && self.fav.is_empty()) {
-                ui.label("No matches for this date or competition.");
+            if count == 0 && !self.busy && !(self.favorites_only && self.fav.is_empty()) {
+                ui.label(if self.status.contains("unavailable") {
+                    "Schedule unavailable. Refresh to try again."
+                } else {
+                    "No matches for this date or competition."
+                });
             }
         });
     }
     fn tables(&mut self, ui: &mut Ui) {
-        ScrollArea::horizontal().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (l, (name, _)) in LEAGUES.iter().enumerate() {
-                    if individual(l) {
-                        continue;
-                    }
-                    if ui.selectable_label(self.league == l, *name).clicked() {
-                        self.league = l;
-                        self.load_table()
-                    }
-                }
-            });
-        });
         if self.table.is_null() {
             ui.spinner();
             return;
@@ -1247,15 +1223,16 @@ impl App {
     }
     fn settings(&mut self, ui: &mut Ui) {
         ScrollArea::vertical().show(ui,|ui|{
-            ui.heading("Settings");ui.add_space(14.);self.themes(ui);
+            if ui.checkbox(&mut self.hide,"Hide scores").changed(){self.save_config()}
+ ui.collapsing("Appearance",|ui|self.themes(ui));
             ui.add_space(8.);
             ui.horizontal_wrapped(|ui|{
-                ui.heading("IPTV connection");
+                ui.strong("IPTV connection");
                 ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
                     ui.hyperlink_to("© 2026 @Ramiirio","https://x.com/Ramiirio");
                 });
             });
-            ui.label("Choose a source for live channels and the TV guide.");
+
             ui.add_space(6.);
             glass::glass().fill(self.paper().gamma_multiply(0.87)).inner_margin(if ui.available_width()<500.{12}else{22}).show(ui,|ui|{
                 ui.set_width(ui.available_width().min(850.));
@@ -1304,7 +1281,7 @@ impl App {
  ui.label(format!("Active source   ·   {}   ·   {} channels",if self.source.xtream{"Xtream Codes"}else{"M3U playlist"},self.channels.len()));
             }
             ui.separator();
-            ui.heading(format!("SportsHub  v{}",env!("CARGO_PKG_VERSION")));
+            ui.small(format!("SportsHub  v{}",env!("CARGO_PKG_VERSION")));
             ui.horizontal_wrapped(|ui|{
             if ui.button("Check for updates").clicked(){self.upgrade="Checking releases…".into();let tx=self.tx.clone();thread::spawn(move||{let _=tx.send(Msg::Upgrade(storage::check_release()));});}
             ui.hyperlink_to("Releases","https://github.com/RaminAmiri/SportsHub/releases");
@@ -1452,15 +1429,38 @@ impl eframe::App for App {
                     self.overlay(ui);
                     return;
                 }
-                self.tabs(ui);
                 match self.page {
-                    Page::Watch | Page::Teams => self.home(ui),
-                    Page::Account => self.account_page(ui),
-                    Page::Table => self.tables(ui),
-                    Page::Guide => self.channel_list(ui, None),
+                    Page::Watch => self.home(ui),
                     Page::Settings => self.settings(ui),
                 }
             });
+        if !cinema && self.profile.is_none() && (self.show_channels || self.show_table) {
+            let standings = self.show_table;
+            let mut close = false;
+            let modal = Modal::new(Id::new("match-tools")).show(ctx, |ui| {
+                ui.set_width((ctx.screen_rect().width() - 56.).min(840.));
+                ui.set_max_height((ctx.screen_rect().height() - 70.).max(120.));
+                ui.horizontal(|ui| {
+                    ui.strong(if standings {
+                        LEAGUES[self.league].0
+                    } else {
+                        "Channels"
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        close = ui.button("Close").clicked()
+                    });
+                });
+                if standings {
+                    self.tables(ui)
+                } else {
+                    self.channel_list(ui, None)
+                }
+            });
+            if close || modal.should_close() || !self.playing.is_empty() && !self.live.collapsed {
+                self.show_channels = false;
+                self.show_table = false;
+            }
+        }
         if self.diagnostics {
             self.first_frame
                 .get_or_insert(self.start.elapsed().as_millis());

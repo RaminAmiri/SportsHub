@@ -107,34 +107,8 @@ impl App {
         ctx.set_visuals(v);
     }
     pub fn canvas(&self, ctx: &Context) {
-        let base = self.base();
-        let left = base;
-        let right = if self.theme == 4 {
-            base
-        } else {
-            mix(base, self.accent(), 0.048)
-        };
-        let p = ctx.layer_painter(LayerId::background());
-        let r = ctx.screen_rect();
-        let mut mesh = Mesh::default();
-        for j in 0..=10u32 {
-            for i in 0..=16u32 {
-                let x = i as f32 / 16.;
-                let y = j as f32 / 10.;
-                let tint = mix(
-                    mix(base, left, (1. - x).powi(3) * (1. - y)),
-                    right,
-                    x * x * (1. - y * 0.8),
-                );
-                mesh.colored_vertex(r.min + vec2(x * r.width(), y * r.height()), tint);
-                if i > 0 && j > 0 {
-                    let n = j * 17 + i;
-                    mesh.add_triangle(n - 18, n - 17, n);
-                    mesh.add_triangle(n - 18, n, n - 1);
-                }
-            }
-        }
-        p.add(Shape::mesh(mesh));
+        ctx.layer_painter(LayerId::background())
+            .rect_filled(ctx.screen_rect(), 0, self.base());
     }
     pub fn themes(&mut self, ui: &mut Ui) {
         ui.heading("Appearance");
