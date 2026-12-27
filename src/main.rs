@@ -23,7 +23,7 @@ use std::{
     time::{Duration, Instant},
 };
 const M: Color32 = Color32::from_rgb(141, 244, 214);
-const BG: Color32 = Color32::from_rgb(9, 17, 26);
+
 fn standings_cols(l: usize) -> &'static [(&'static str, &'static str)] {
     match LEAGUES[l].1 {
         "hockey/nhl" => &[
@@ -150,7 +150,6 @@ enum Msg {
     CacheSize(u64),
     Scores(u64, Vec<Game>),
     Done(u64, usize),
-    Table(usize, Value),
 
     Profile(String, Value, Vec<Game>),
     Account(Source, String),
@@ -168,6 +167,7 @@ mod live;
 use live::Live;
 struct App {
     selection: selection::Selection,
+    hardware: bool,
     theme: usize,
     active_theme: Option<usize>,
     diagnostics: bool,
@@ -275,6 +275,7 @@ impl App {
             });
         let mut app = Self {
             selection: selection::Selection::load(&p),
+            hardware: p["hardware"].as_bool().unwrap_or(true),
             theme: p["theme"].as_u64().unwrap_or(0).min(4) as usize,
             active_theme: None,
             diagnostics: std::env::args().any(|a| a == "--startup-check"),
@@ -343,10 +344,12 @@ impl App {
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--settings") {
             app.page = Page::Settings;
+            if std::env::args().any(|a| a == "--playback-test") {
+                app.section = Section::Playback;
+            }
         }
         #[cfg(debug_assertions)]
-        if std::env::args().any(|a| a == "--grid-test" || a == "--pip-test" || a == "--cinema-test")
-        {
+        if std::env::args().any(|a| a == "--pip-test" || a == "--cinema-test") {
             app.channels = ["test.y4m", "blue.ts", "green.ts", "yellow.ts"]
                 .into_iter()
                 .map(|f| Channel {
@@ -364,13 +367,7 @@ impl App {
                 return app;
             }
             app.play(0, &[]);
-            if std::env::args().any(|a| a == "--pip-test") {
-                app.demo_pip(ctx)
-            } else {
-                for i in 1..app.channels.len() {
-                    app.demo_tile(app.channels[i].clone())
-                }
-            }
+            app.demo_pip(ctx);
             return app;
         }
         #[cfg(debug_assertions)]
@@ -431,7 +428,7 @@ impl App {
         app
     }
     fn save_config(&mut self) {
-        let mut v = json!({"competitions":self.selection.saved(),"theme":self.theme,"hide":self.hide,"teams":self.fav,"pins":self.pins});
+        let mut v = json!({"hardware":self.hardware,"competitions":self.selection.saved(),"theme":self.theme,"hide":self.hide,"teams":self.fav,"pins":self.pins});
         if !dir().join("sources.bin").exists() && self.source.configured() {
             let old = read_json(dir().join("preferences.json"));
             if old["playlist"].is_string() {
@@ -613,19 +610,6 @@ impl App {
             }
         });
     }
-    fn load_table(&mut self) {
-        let l = self.league;
-        let url = standings(l);
-        self.table = read_json(cache(&url));
-        let tx = self.tx.clone();
-        thread::spawn(move || {
-            let v = data::json(&url).unwrap_or(Value::Null);
-            if !v.is_null() {
-                let _ = storage::atomic(&cache(&url), v.to_string().as_bytes());
-            }
-            let _ = tx.send(Msg::Table(l, v));
-        });
-    }
     fn follow(&mut self, k: String) {
         if !self.fav.remove(&k) {
             self.fav.insert(k);
@@ -660,13 +644,6 @@ impl App {
                         format!("{} feeds unavailable · showing saved scores", bad)
                     }
                 }
-                Msg::Table(l, v) if l == self.league => {
-                    if !v.is_null() {
-                        self.table = v
-                    } else if self.table.is_null() {
-                        self.table = json!({})
-                    }
-                }
                 Msg::Account(source, label) => {
                     if source == self.source {
                         self.account = label
@@ -677,6 +654,7 @@ impl App {
                 Msg::Cached(src, channels) => {
                     if src == self.source && self.channels.is_empty() {
                         self.channels = channels;
+                        self.refresh_source_search();
 
                         self.guide_status = "Saved guide · refreshing".into();
                     }
@@ -742,6 +720,7 @@ impl App {
                             }
                         }
                         self.channels = c;
+                        self.refresh_source_search();
                     }
                     self.feedback = s;
                 }

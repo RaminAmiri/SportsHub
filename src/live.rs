@@ -72,14 +72,9 @@ impl App {
         self.playing = c.name.clone();
         p.send(&[
             "set",
-            "mute",
-            if self.live.tools.audio == 0 {
-                "no"
-            } else {
-                "yes"
-            },
+            "hwdec",
+            if self.hardware { "auto-copy" } else { "no" },
         ]);
-
         self.live.texture = None;
         self.live.hud = None;
         self.live.progress = None;
@@ -99,7 +94,6 @@ impl App {
         self.shortcuts(ctx);
         if self.live.fullscreen
             && !self.live.tools.controls
-            && !self.live.tools.picker
             && ctx.input(|i| i.key_pressed(Key::Escape))
         {
             self.live.fullscreen = false;
@@ -108,10 +102,10 @@ impl App {
         if self.playing.is_empty() {
             return;
         }
-        self.update_tiles(ctx);
+
         let Some(p) = &mut self.player else { return };
         ctx.request_repaint_after(Duration::from_millis(
-            if self.live.tools.extra.is_empty() && (self.paused || self.live.exhausted) {
+            if self.paused || self.live.exhausted {
                 200
             } else if self.live.collapsed && !self.live.tools.pip {
                 100
@@ -146,8 +140,6 @@ impl App {
             768
         } else if self.live.collapsed {
             160
-        } else if !self.live.tools.extra.is_empty() {
-            width.min(960)
         } else {
             width
         };
@@ -169,10 +161,6 @@ impl App {
         }
     }
     pub(super) fn video(&mut self, ui: &mut Ui) {
-        if !self.live.tools.extra.is_empty() {
-            self.grid_video(ui);
-            return;
-        }
         let r = ui.available_rect_before_wrap();
         ui.painter().rect_filled(r, 12., Color32::BLACK);
         if let Some(t) = &self.live.texture {
@@ -297,7 +285,7 @@ impl App {
                                     {
                                         p.send(&["cycle", "pause"]);
                                     }
-                                    if let Some(sound) = self.active_player() {
+                                    if let Some(sound) = self.player.as_ref() {
                                         let muted = sound.flag("mute") == Some(true);
                                         if ui
                                             .button(front::symbol(if muted {

@@ -4,7 +4,7 @@ use super::*;
 pub(super) enum Section {
     General,
     Sports,
-    Standings,
+    Playback,
     Iptv,
     Appearance,
     About,
@@ -12,7 +12,7 @@ pub(super) enum Section {
 const SECTIONS: [(Section, &str, u32); 6] = [
     (Section::General, "General", 0xe713),
     (Section::Sports, "Sports & leagues", 0xe8fd),
-    (Section::Standings, "Standings", 0xe9d2),
+    (Section::Playback, "Playback", 0xe768),
     (Section::Iptv, "IPTV & guide", 0xe7f4),
     (Section::Appearance, "Appearance", 0xe790),
     (Section::About, "About", 0xe946),
@@ -163,58 +163,73 @@ impl App {
                         }
                     });
                 }
-                Section::Standings => {
-                    ui.weak("Choose a competition to see the table and follow teams.");
-                    let mut count = 0;
-                    for (l, (name, _)) in LEAGUES.iter().enumerate() {
-                        if !self.selection.enabled.contains(&l) || individual(l) {
-                            continue;
+                Section::Playback => {
+                    let mut hardware = self.hardware;
+                    if ui.checkbox(&mut hardware, "Hardware decoding").changed() {
+                        self.hardware = hardware;
+                        if let Some(p) = &self.player {
+                            p.send(&["set", "hwdec", if hardware { "auto-copy" } else { "no" }]);
                         }
-                        count += 1;
-                        let (rect, hit) = ui.allocate_exact_size(
-                            vec2(ui.available_width() - 12., 36.),
-                            Sense::click(),
-                        );
-                        if !ui.is_rect_visible(rect) {
-                            continue;
-                        }
-                        if hit.hovered() {
-                            ui.painter().rect_filled(rect, 6, self.paper());
-                        }
-                        if let Some(url) = self.leagues.get(&l).cloned() {
-                            self.artwork(
-                                ui,
-                                &url,
-                                Rect::from_center_size(
-                                    rect.left_center() + vec2(20., 0.),
-                                    Vec2::splat(24.),
-                                ),
-                            );
-                        }
-                        let p = ui.painter_at(rect.shrink2(vec2(34., 0.)));
-                        p.text(
-                            rect.left_center() + vec2(44., 0.),
-                            Align2::LEFT_CENTER,
-                            name,
-                            FontId::proportional(15.),
-                            self.ink(),
-                        );
-                        ui.painter().text(
-                            rect.right_center() - vec2(14., 0.),
-                            Align2::CENTER_CENTER,
-                            "›",
-                            FontId::proportional(20.),
-                            self.accent(),
-                        );
-                        if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                            self.league = l;
-                            self.show_table = true;
-                            self.load_table();
-                        }
+                        self.save_config();
                     }
-                    if count == 0 {
-                        ui.label("Select a team competition in Sports & leagues.");
+                    if let Some(p) = self.player.as_ref().filter(|_| !self.playing.is_empty()) {
+                        let decoder = p
+                            .property("hwdec-current")
+                            .filter(|m| m != "no")
+                            .unwrap_or_else(|| "Software".into());
+                        ui.weak(format!("Active decoder  ·  {decoder}"));
+                    } else {
+                        ui.weak("Use the graphics processor when available.");
                     }
+                    divider(ui);
+                    ui.strong("Live buffer");
+                    if let Some((p, start, end, now)) = self
+                        .player
+                        .as_ref()
+                        .filter(|_| !self.playing.is_empty())
+                        .and_then(|p| {
+                            let (start, end) = p.range()?;
+                            Some((p, start, end, p.seconds()?))
+                        })
+                    {
+                        ui.weak(format!(
+                            "{:.0}s buffered  ·  {:.0}s behind live",
+                            end - start,
+                            (end - now).max(0.)
+                        ));
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("−10 s").clicked() {
+                                p.seek((now - 10.).max(start));
+                            }
+                            if ui.button("+10 s").clicked() {
+                                p.seek((now + 10.).min(end));
+                            }
+                            if ui.button("Go live").clicked() {
+                                p.seek(end);
+                                p.send(&["set", "pause", "no"]);
+                            }
+                        });
+                    } else {
+                        ui.weak("Start a stream that supports seeking to use the buffer.");
+                    }
+                    divider(ui);
+                    ui.strong("Keyboard shortcuts");
+                    Grid::new("player-shortcuts")
+                        .spacing([32., 10.])
+                        .show(ui, |ui| {
+                            for (key, action) in [
+                                ("Space", "Play / pause"),
+                                ("M", "Mute"),
+                                ("F", "Fullscreen"),
+                                ("P", "Picture in picture"),
+                                ("←   →", "Seek"),
+                                ("L", "Go live"),
+                            ] {
+                                ui.colored_label(self.accent(), key);
+                                ui.label(action);
+                                ui.end_row();
+                            }
+                        });
                 }
                 Section::Iptv => self.iptv_settings(ui),
                 Section::Appearance => {

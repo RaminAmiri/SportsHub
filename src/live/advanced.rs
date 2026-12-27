@@ -1,34 +1,25 @@
 use super::*;
 use crate::player::Player;
 
-pub(super) struct Tile {
-    channel: Channel,
-    player: Player,
-    texture: Option<TextureHandle>,
-    started: Instant,
-}
 #[derive(Default)]
 pub(super) struct Controls {
-    pub(super) extra: Vec<Tile>,
-    pub(super) audio: usize,
     pub(super) pip: bool,
     pub(super) controls: bool,
     search: String,
-    pub(super) picker: bool,
-
-    error: String,
+    results: Vec<usize>,
 }
-fn tiles(rect: Rect, n: usize) -> Vec<Rect> {
-    let cols = 2.;
-    let rows = if n > 2 { 2. } else { 1. };
-    let size = vec2(rect.width() / cols, rect.height() / rows);
-    (0..n)
-        .map(|i| {
-            Rect::from_min_size(
-                rect.min + vec2((i % 2) as f32 * size.x, (i / 2) as f32 * size.y),
-                size,
-            )
-            .shrink(4.)
+fn source_search(channels: &[Channel], query: &str) -> Vec<usize> {
+    let query = query.to_lowercase();
+    let terms: Vec<_> = query.split_whitespace().collect();
+    if terms.is_empty() {
+        return vec![];
+    }
+    channels
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let text = format!("{} {} {}", c.name, c.group, c.now).to_lowercase();
+            terms.iter().all(|word| text.contains(word)).then_some(i)
         })
         .collect()
 }
@@ -114,22 +105,8 @@ fn tracks(ui: &mut Ui, p: &Player, kind: &str, key: &str, title: &str) {
     });
 }
 impl App {
-    pub(super) fn active_player(&self) -> Option<&Player> {
-        let i = self.live.tools.audio;
-        if i == 0 {
-            self.player.as_ref()
-        } else {
-            self.live.tools.extra.get(i - 1).map(|t| &t.player)
-        }
-    }
-    fn listen(&mut self, i: usize) {
-        if let Some(p) = self.active_player() {
-            p.send(&["set", "mute", "yes"]);
-        }
-        self.live.tools.audio = i;
-        if let Some(p) = self.active_player() {
-            p.send(&["set", "mute", "no"]);
-        }
+    pub(crate) fn refresh_source_search(&mut self) {
+        self.live.tools.results = source_search(&self.channels, &self.live.tools.search);
     }
     pub(super) fn toggle_pip(&mut self, ctx: &Context) {
         if self.live.fullscreen {
@@ -138,9 +115,6 @@ impl App {
         }
         self.live.tools.pip = !self.live.tools.pip;
         self.live.collapsed = self.live.tools.pip;
-        if self.live.tools.pip && self.live.tools.audio != 0 {
-            self.listen(0);
-        }
     }
     pub(super) fn shortcuts(&mut self, ctx: &Context) {
         if self.playing.is_empty()
@@ -148,7 +122,6 @@ impl App {
             || self.show_table
             || self.profile.is_some()
             || self.live.tools.controls
-            || self.live.tools.picker
             || ctx.wants_keyboard_input()
         {
             return;
@@ -158,7 +131,7 @@ impl App {
             self.toggle_pip(ctx)
         }
         if key(Key::M) {
-            if let Some(p) = self.active_player() {
+            if let Some(p) = self.player.as_ref() {
                 p.send(&["cycle", "mute"]);
             }
         }
@@ -183,117 +156,6 @@ impl App {
             }
         }
     }
-    pub(super) fn update_tiles(&mut self, ctx: &Context) {
-        for tile in &mut self.live.tools.extra {
-            if let Some(frame) = tile.player.frame(640, 360) {
-                if let Some(tex) = &mut tile.texture {
-                    tex.set(frame, TextureOptions::LINEAR)
-                } else {
-                    tile.texture = Some(ctx.load_texture("tile", frame, TextureOptions::LINEAR))
-                }
-            }
-        }
-    }
-    fn add_tile(&mut self, c: Channel) {
-        let tools = &mut self.live.tools;
-        if tools.extra.len() >= 3
-            || self.live.queue[self.live.index].url == c.url
-            || tools.extra.iter().any(|t| t.channel.url == c.url)
-        {
-            tools.error = "Already open or grid full".into();
-            return;
-        }
-        if let Some(p) = Player::new() {
-            p.send(&["set", "mute", "yes"]);
-            if p.send(&["loadfile", &c.url, "replace"]) {
-                tools.extra.push(Tile {
-                    channel: c,
-                    player: p,
-                    texture: None,
-                    started: Instant::now(),
-                });
-                tools.picker = false;
-                tools.error.clear();
-                tools.controls = false;
-                tools.pip = false;
-                self.live.collapsed = false;
-                return;
-            }
-        }
-        tools.error = "Could not start this channel".into();
-    }
-    pub(super) fn grid_video(&mut self, ui: &mut Ui) {
-        let mut sound = None;
-        let mut remove = None;
-        for (i, r) in tiles(
-            ui.available_rect_before_wrap(),
-            self.live.tools.extra.len() + 1,
-        )
-        .into_iter()
-        .enumerate()
-        {
-            let (tex, label, unavailable) = if i == 0 {
-                (
-                    self.live.texture.as_ref(),
-                    &self.playing,
-                    self.live.exhausted,
-                )
-            } else {
-                let t = &self.live.tools.extra[i - 1];
-                (
-                    t.texture.as_ref(),
-                    &t.channel.name,
-                    t.started.elapsed().as_secs() > 2 && t.player.flag("idle-active") == Some(true),
-                )
-            };
-            paint(ui, r, tex);
-            if unavailable {
-                ui.painter().text(
-                    r.center(),
-                    Align2::CENTER_CENTER,
-                    "Stream unavailable",
-                    FontId::proportional(17.),
-                    Color32::LIGHT_RED,
-                );
-            }
-            if self.live.tools.audio == i {
-                ui.painter()
-                    .rect_stroke(r, 8, Stroke::new(2_f32, M), StrokeKind::Inside);
-            }
-            let mut bar = ui.new_child(UiBuilder::new().id_salt(i).max_rect(r.shrink(8.)));
-            bar.painter().rect_filled(
-                Rect::from_min_size(
-                    bar.max_rect().min - vec2(2., 2.),
-                    vec2(bar.max_rect().width() + 4., 38.),
-                ),
-                14,
-                Color32::from_black_alpha(175),
-            );
-            bar.horizontal(|ui| {
-                if ui
-                    .selectable_label(self.live.tools.audio == i, "Audio")
-                    .clicked()
-                {
-                    sound = Some(i)
-                }
-                if i > 0 && ui.button("Remove").clicked() {
-                    remove = Some(i)
-                }
-                ui.add(Label::new(RichText::new(label).background_color(BG)).truncate());
-            });
-        }
-        if let Some(i) = sound {
-            self.listen(i)
-        }
-        if let Some(i) = remove {
-            if self.live.tools.audio == i {
-                self.listen(0)
-            } else if self.live.tools.audio > i {
-                self.live.tools.audio -= 1
-            }
-            self.live.tools.extra.remove(i - 1);
-        }
-    }
     pub(crate) fn advanced(&mut self, ctx: &Context) {
         if self.playing.is_empty() {
             return;
@@ -305,6 +167,8 @@ impl App {
                 ViewportBuilder::default()
                     .with_icon(style::shared_icon())
                     .with_title("SportsHub · Picture in picture")
+                    .with_decorations(false)
+                    .with_resizable(true)
                     .with_inner_size([480., 270.])
                     .with_min_inner_size([240., 135.])
                     .with_always_on_top(),
@@ -325,15 +189,91 @@ impl App {
                     }
                     close =
                         sub.input(|i| i.viewport().close_requested() || i.key_pressed(Key::Escape));
-                    CentralPanel::default().frame(Frame::NONE).show(sub, |ui| {
-                        paint(ui, ui.max_rect(), self.live.texture.as_ref());
-                        if ui.input(|i| {
-                            i.pointer.any_click()
-                                && i.pointer.button_double_clicked(PointerButton::Primary)
-                        }) {
-                            close = true
-                        }
-                    });
+                    style::resize(sub);
+                    CentralPanel::default()
+                        .frame(Frame::NONE.fill(Color32::BLACK))
+                        .show(sub, |ui| {
+                            let r = ui.max_rect();
+                            paint(ui, r, self.live.texture.as_ref());
+                            let drag = ui.interact(
+                                r.shrink(6.),
+                                Id::new("pip-drag"),
+                                Sense::click_and_drag(),
+                            );
+                            if drag.drag_started_by(PointerButton::Primary) {
+                                sub.send_viewport_cmd(ViewportCommand::StartDrag);
+                            }
+                            if drag.double_clicked() {
+                                close = true;
+                            }
+                            if sub.pointer_hover_pos().is_some() {
+                                let dock = Rect::from_center_size(
+                                    r.center_bottom() - vec2(0., 30.),
+                                    vec2(155., 40.),
+                                );
+                                ui.painter()
+                                    .rect_filled(dock, 20, Color32::from_black_alpha(202));
+                                ui.painter().rect_stroke(
+                                    dock,
+                                    20,
+                                    Stroke::new(1_f32, Color32::from_white_alpha(46)),
+                                    StrokeKind::Inside,
+                                );
+                                for (i, (glyph, tip)) in [
+                                    (if self.paused { 0xe768 } else { 0xe769 }, "Play / pause"),
+                                    (0xe8a7, "Return to player"),
+                                    (0xe711, "Close picture in picture"),
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    let center = dock.center() + vec2((i as f32 - 1.) * 49., 0.);
+                                    let hit = ui.interact(
+                                        Rect::from_center_size(center, Vec2::splat(34.)),
+                                        Id::new(("pip-button", i)),
+                                        Sense::click(),
+                                    );
+                                    if hit.hovered() {
+                                        ui.painter().circle_filled(
+                                            center,
+                                            16.,
+                                            Color32::from_white_alpha(35),
+                                        );
+                                    }
+                                    ui.painter().text(
+                                        center,
+                                        Align2::CENTER_CENTER,
+                                        char::from_u32(glyph).unwrap(),
+                                        FontId::new(15., FontFamily::Name("Icons".into())),
+                                        Color32::WHITE,
+                                    );
+                                    if hit
+                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                        .on_hover_text(tip)
+                                        .clicked()
+                                    {
+                                        match i {
+                                            0 => {
+                                                if let Some(p) = &self.player {
+                                                    p.send(&["cycle", "pause"]);
+                                                }
+                                            }
+                                            1 => {
+                                                close = true;
+                                                ctx.send_viewport_cmd_to(
+                                                    ViewportId::ROOT,
+                                                    ViewportCommand::Focus,
+                                                );
+                                            }
+                                            _ => {
+                                                self.live.tools.pip = false;
+                                                self.live.collapsed = true;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        });
                 },
             );
             if close {
@@ -371,7 +311,7 @@ impl App {
                     ui.separator();
                     ScrollArea::vertical()
                         .id_salt("playback-options")
-                        .min_scrolled_height((ctx.screen_rect().height() - 136.).clamp(100., 416.))
+                        .min_scrolled_height((ctx.screen_rect().height() - 136.).clamp(100., 340.))
                         .max_height((ctx.screen_rect().height() - 136.).clamp(100., 520.))
                         .scroll_bar_visibility(
                             eframe::egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
@@ -400,85 +340,72 @@ impl App {
                                 self.live.retries = 0;
                                 self.tune();
                             }
+                            let tools = &mut self.live.tools;
+                            let field = ui.add(
+                                TextEdit::singleline(&mut tools.search)
+                                    .hint_text("Search all channels and programs")
+                                    .desired_width(f32::INFINITY)
+                                    .margin(vec2(9., 7.)),
+                            );
+                            if field.changed() {
+                                tools.results = source_search(&self.channels, &tools.search);
+                            }
+                            let mut chosen = None;
+                            if !tools.search.trim().is_empty() {
+                                if tools.results.is_empty() {
+                                    ui.weak("No matching channels");
+                                } else {
+                                    let mut list = ScrollArea::vertical()
+                                        .id_salt("manual-sources")
+                                        .max_height(160.);
+                                    if field.changed() {
+                                        list = list.vertical_scroll_offset(0.);
+                                    }
+                                    list.show_rows(ui, 29., tools.results.len(), |ui, range| {
+                                        for n in range {
+                                            let idx = tools.results[n];
+                                            if let Some(c) = self.channels.get(idx) {
+                                                let label = if c.now.is_empty() {
+                                                    c.name.clone()
+                                                } else {
+                                                    format!("{}  ·  {}", c.name, c.now)
+                                                };
+                                                if ui
+                                                    .add_sized(
+                                                        [ui.available_width(), 29.],
+                                                        Button::new(&label).truncate(),
+                                                    )
+                                                    .on_hover_text(&label)
+                                                    .clicked()
+                                                {
+                                                    chosen = Some(idx);
+                                                }
+                                            }
+                                        }
+                                    });
+                                }
+                            }
+                            if let Some(i) = chosen {
+                                let c = self.channels[i].clone();
+                                if let Some(index) =
+                                    self.live.queue.iter().position(|a| a.url == c.url)
+                                {
+                                    self.live.index = index;
+                                } else {
+                                    self.live.queue.insert(0, c);
+                                    self.live.index = 0;
+                                }
+                                self.live.retries = 0;
+                                self.live.tools.search.clear();
+                                self.live.tools.results.clear();
+                                self.live.tools.controls = false;
+                                self.tune();
+                            }
                             if let Some(p) = &self.player {
                                 ui.add_space(4.);
                                 ui.columns(2, |cols| {
                                     tracks(&mut cols[0], p, "audio", "aid", "Audio");
                                     tracks(&mut cols[1], p, "sub", "sid", "Subtitles");
-                                });
-                                ui.add_space(5.);
-                                ui.separator();
-                                let mut hw = p.property("hwdec").as_deref() != Some("no");
-                                ui.horizontal_wrapped(|ui| {
-                                    if ui.checkbox(&mut hw, "Hardware decoding").changed() {
-                                        p.send(&[
-                                            "set",
-                                            "hwdec",
-                                            if hw { "auto-copy" } else { "no" },
-                                        ]);
-                                    }
-                                    let mode = p
-                                        .property("hwdec-current")
-                                        .filter(|v| v != "no")
-                                        .unwrap_or_else(|| "Software".into());
-                                    ui.weak(mode);
-                                });
-                                if let (Some((start, end)), Some(now)) = (p.range(), p.seconds()) {
-                                    ui.separator();
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.strong("Live buffer");
-                                        ui.weak(format!("{:.0}s behind live", (end - now).max(0.)));
-                                    });
-                                    ui.horizontal_wrapped(|ui| {
-                                        if ui.button("−10 s").clicked() {
-                                            p.seek((now - 10.).max(start));
-                                        }
-                                        if ui.button("+10 s").clicked() {
-                                            p.seek((now + 10.).min(end));
-                                        }
-                                        if ui.button("Go live").clicked() {
-                                            go_live(p);
-                                        }
-                                    });
-                                }
-                                ui.separator();
-                                ui.horizontal(|ui| {
-                                    ui.strong("Multiview");
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if ui
-                                            .add_enabled(
-                                                self.live.tools.extra.len() < 3,
-                                                Button::new(
-                                                    RichText::new("+ Add stream")
-                                                        .color(self.base()),
-                                                )
-                                                .fill(self.accent()),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.live.tools.controls = false;
-                                            self.live.tools.picker = true;
-                                            self.live.tools.search.clear();
-                                        }
-                                    });
-                                });
-                                ui.collapsing("Keyboard shortcuts", |ui| {
-                                    for (key, action) in [
-                                        ("Space", "Play / pause"),
-                                        ("M", "Mute"),
-                                        ("F", "Fullscreen"),
-                                        ("P", "Picture in picture"),
-                                        ("←   →", "Seek"),
-                                        ("L", "Go live"),
-                                    ] {
-                                        ui.horizontal(|ui| {
-                                            ui.add_sized(
-                                                [68., 22.],
-                                                Label::new(RichText::new(key).color(self.accent())),
-                                            );
-                                            ui.label(action);
-                                        });
-                                    }
                                 });
                             }
                         });
@@ -487,59 +414,18 @@ impl App {
                 self.live.tools.controls = false;
             }
         }
-        if self.live.tools.picker {
-            let mut choice = None;
-            let modal = Modal::new(Id::new("add-channel")).show(ctx, |ui| {
-                ui.set_width((ctx.screen_rect().width() - 80.).min(510.));
-                ui.heading("Add a channel");
-                ui.label("Each additional channel uses a separate provider connection.");
-                ui.text_edit_singleline(&mut self.live.tools.search);
-                ui.colored_label(Color32::LIGHT_RED, &self.live.tools.error);
-                let q = self.live.tools.search.to_lowercase();
-                let rows: Vec<_> = self
-                    .channels
-                    .iter()
-                    .filter(|c| c.name.to_lowercase().contains(&q))
-                    .collect();
-                ScrollArea::vertical()
-                    .max_height(ctx.screen_rect().height() * 0.48)
-                    .show_rows(ui, 32., rows.len(), |ui, range| {
-                        for i in range {
-                            if ui
-                                .add_sized(
-                                    [ui.available_width(), 32.],
-                                    Button::new(&rows[i].name).truncate(),
-                                )
-                                .clicked()
-                            {
-                                choice = Some(rows[i].clone())
-                            }
-                        }
-                    });
-                if ui.button("Cancel").clicked() {
-                    self.live.tools.picker = false;
-                }
-            });
-            if modal.should_close() {
-                self.live.tools.picker = false;
-            }
-            if let Some(c) = choice {
-                self.add_tile(c);
-            }
-        }
     }
     #[cfg(debug_assertions)]
     pub(crate) fn demo_controls(&mut self) {
+        if std::env::args().any(|a| a == "--search-test") {
+            self.live.tools.search = "blue".into();
+            self.refresh_source_search();
+        }
         self.live.tools.controls = true;
     }
     #[cfg(debug_assertions)]
     pub(crate) fn demo_pip(&mut self, ctx: &Context) {
         self.toggle_pip(ctx)
-    }
-    #[cfg(debug_assertions)]
-    pub(crate) fn demo_tile(&mut self, c: Channel) {
-        self.add_tile(c);
-        self.live.tools.controls = true;
     }
 }
 fn go_live(p: &Player) {
@@ -549,13 +435,12 @@ fn go_live(p: &Player) {
     }
 }
 #[test]
-fn grid_bounds() {
-    let area = Rect::from_min_size(Pos2::ZERO, vec2(800., 450.));
-    for n in 2..=4 {
-        let boxes = tiles(area, n);
-        for (i, r) in boxes.iter().enumerate() {
-            assert!(area.contains_rect(*r));
-            assert!(!boxes[..i].iter().any(|b| b.intersects(*r)))
-        }
-    }
+fn searches_entire_playlist() {
+    let mut channels = vec![Channel::default(); 20];
+    channels[17].name = "Sky Sports".into();
+    channels[17].group = "UK".into();
+    channels[17].now = "Arsenal".into();
+    assert_eq!(source_search(&channels, "arsenal UK sky"), vec![17]);
+    assert!(source_search(&channels, "  ").is_empty());
+    assert!(source_search(&channels, "missing").is_empty());
 }

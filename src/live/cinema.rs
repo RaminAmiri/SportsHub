@@ -140,7 +140,7 @@ impl App {
     pub(crate) fn overlay(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let r = ui.max_rect();
-        if !self.live.fullscreen && !self.live.tools.controls && !self.live.tools.picker {
+        if !self.live.fullscreen && !self.live.tools.controls {
             let left = if r.width() < 620. { 49. } else { 72. };
             let header =
                 Rect::from_min_max(r.min + vec2(left, 6.), pos2(r.right() - 7., r.top() + 56.));
@@ -165,8 +165,8 @@ impl App {
         let compact = r.width() < 620.;
         let pad = if compact { 10. } else { 24. };
         let side = if compact { 33. } else { 42. };
-        let grid = !self.live.tools.extra.is_empty();
-        if !grid {
+
+        {
             let area = if visible {
                 r.shrink2(vec2(4., (r.height() * 0.3).min(88.)))
             } else {
@@ -195,7 +195,7 @@ impl App {
             Rect::from_min_max(pos2(r.left(), (y - 105.).max(r.top())), r.max),
             false,
         );
-        if !grid {
+        {
             shade(
                 ui,
                 Rect::from_min_size(r.min, vec2(r.width(), r.height().min(105.))),
@@ -281,7 +281,7 @@ impl App {
                 p.send(&["cycle", "pause"]);
             }
         }
-        if let Some(p) = self.active_player() {
+        if let Some(p) = self.player.as_ref() {
             let mute = p.flag("mute") == Some(true);
             if button(
                 &mut bar,
@@ -302,7 +302,7 @@ impl App {
                 }
             }
         }
-        if r.width() > 405. && !grid {
+        if r.width() > 405. {
             if bar
                 .add(
                     Button::new(RichText::new("●  LIVE").strong().color(Color32::WHITE))
@@ -333,10 +333,6 @@ impl App {
                 self.display_mode(&ctx, false);
                 self.stop_video();
                 return;
-            }
-            if grid && ui.button("Browse").clicked() {
-                self.display_mode(&ctx, false);
-                self.live.collapsed = true;
             }
         });
     }

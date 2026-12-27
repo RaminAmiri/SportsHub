@@ -237,12 +237,6 @@ pub fn board(l: usize, date: NaiveDate) -> String {
         date.format("%Y%m%d")
     )
 }
-pub fn standings(l: usize) -> String {
-    format!(
-        "https://site.api.espn.com/apis/v2/sports/{}/standings",
-        LEAGUES[l].1
-    )
-}
 pub fn schedule(key: &str) -> Option<(usize, String)> {
     let (l, id) = key.split_once(':')?;
     let l = l.parse::<usize>().ok()?;
