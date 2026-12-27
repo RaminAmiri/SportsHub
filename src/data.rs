@@ -59,25 +59,34 @@ pub struct Team {
     pub id: String,
     pub name: String,
     pub code: String,
-    pub color: [u8; 3],
+
     pub logo: String,
     pub score: String,
     pub record: String,
 }
+pub fn best_logo(t: &V) -> Option<&str> {
+    let valid = |u: &&str| {
+        u.starts_with("https://") && !u.contains("/headshots/") && !u.contains("/photo/")
+    };
+    list(&t["logos"])
+        .filter_map(|x| Some((x, x["href"].as_str().filter(valid)?)))
+        .max_by_key(|(x, _)| {
+            (
+                x["width"].as_u64().unwrap_or(0).min(512),
+                list(&x["rel"]).any(|r| r == "dark"),
+            )
+        })
+        .map(|(_, url)| url)
+        .or_else(|| t["logo"].as_str().filter(valid))
+}
 pub fn team(c: &V) -> Team {
     let t = &c["team"];
-    let rgb = u32::from_str_radix(text(&t["color"]).trim_start_matches('#'), 16)
-        .unwrap_or(0x345775)
-        .to_be_bytes();
-    let mut logo = text(&t["logo"]);
-    if logo.is_empty() {
-        logo = text(&t["logos"][0]["href"])
-    }
+    let logo = best_logo(t).unwrap_or_default().to_string();
     Team {
         id: text(&t["id"]),
         name: text(&t["displayName"]),
         code: text(&t["abbreviation"]),
-        color: [rgb[1], rgb[2], rgb[3]],
+
         logo,
         score: c["score"]
             .as_str()
@@ -160,11 +169,6 @@ fn athlete(c: &V, tennis: bool) -> Option<Team> {
         score,
         record,
         logo: text(&a["flag"]["href"]),
-        color: if c["order"] == 1 {
-            [48, 107, 155]
-        } else {
-            [145, 56, 80]
-        },
     })
 }
 fn contests(v: &V, l: usize) -> Vec<Game> {
@@ -574,4 +578,11 @@ mod sports_tests {
         assert_eq!(games[0].a.score, "1");
         assert_eq!(games[0].b.record, "4");
     }
+}
+
+#[test]
+fn chooses_sharp_dark_logo() {
+    let t = serde_json::json!({"logo":"https://test/small","logos":[{"href":"https://test/100","width":100},{"href":"https://test/500","width":500},{"href":"https://test/dark","width":500,"rel":["dark"]}]});
+    assert_eq!(best_logo(&t), Some("https://test/dark"));
+    assert!(best_logo(&serde_json::json!({"logo":"https://test/headshots/athlete.png"})).is_none());
 }

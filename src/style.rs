@@ -1,7 +1,7 @@
 use super::*;
 
 pub const PALETTES: [(&str, [u32; 4]); 5] = [
-    ("Rose", [0x100b0e, 0x21151b, 0x613749, 0xf497b5]),
+    ("Dark", [0x101216, 0x1b1e24, 0x324765, 0x98caff]),
     ("Olive", [0x41431B, 0xAEB784, 0xE3DBBB, 0xF8F3E1]),
     ("Espresso", [0x000000, 0x1F150C, 0x412D15, 0xE1DCC9]),
     ("Slate", [0x404258, 0x474E68, 0x50577A, 0x6B728E]),
@@ -11,11 +11,24 @@ pub fn rgb(n: u32) -> Color32 {
     Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
 }
 pub fn logo(ui: &Ui, r: Rect) {
-    Image::from_bytes(
-        "bytes://SportsHub.png",
-        include_bytes!("../assets/SportsHub.png").as_slice(),
-    )
-    .paint_at(ui, r);
+    let id = Id::new("app-mark");
+    let texture = ui
+        .ctx()
+        .data(|d| d.get_temp::<TextureHandle>(id))
+        .unwrap_or_else(|| {
+            let icon = shared_icon();
+            let t = ui.ctx().load_texture(
+                "SportsHub",
+                ColorImage::from_rgba_unmultiplied(
+                    [icon.width as usize, icon.height as usize],
+                    &icon.rgba,
+                ),
+                TextureOptions::LINEAR,
+            );
+            ui.ctx().data_mut(|d| d.insert_temp(id, t.clone()));
+            t
+        });
+    Image::new((texture.id(), r.size())).paint_at(ui, r);
 }
 pub fn shared_icon() -> std::sync::Arc<IconData> {
     static ICON: std::sync::OnceLock<std::sync::Arc<IconData>> = std::sync::OnceLock::new();
@@ -47,13 +60,13 @@ impl App {
         rgb(0xf8f5f6)
     }
     pub fn paper(&self) -> Color32 {
-        rgb([0x1d1519, 0x222418, 0x211811, 0x222534, 0x101012][self.theme])
+        rgb([0x1b1e24, 0x222418, 0x211811, 0x222534, 0x101012][self.theme])
     }
     pub fn accent(&self) -> Color32 {
-        rgb([0xf497b5, 0xc5d38d, 0xe8ba90, 0xb9c5ff, 0xff876a][self.theme])
+        rgb([0x98caff, 0xc5d38d, 0xe8ba90, 0xb9c5ff, 0xff876a][self.theme])
     }
     pub fn base(&self) -> Color32 {
-        rgb([0x100b0e, 0x11130c, 0x100c09, 0x10121e, 0x000000][self.theme])
+        rgb([0x101216, 0x11130c, 0x100c09, 0x10121e, 0x000000][self.theme])
     }
     pub fn configure(&mut self, ctx: &Context) {
         let cinema = !self.playing.is_empty() && !self.live.collapsed;

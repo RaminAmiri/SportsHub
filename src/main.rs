@@ -6,7 +6,7 @@ mod player;
 mod sports;
 mod storage;
 mod style;
-mod tactics;
+
 use chrono::{Duration as Days, Local, NaiveDate};
 use data::*;
 use eframe::egui::*;
@@ -20,7 +20,6 @@ use std::{
     time::{Duration, Instant},
 };
 const M: Color32 = Color32::from_rgb(141, 244, 214);
-const FAINT: Color32 = Color32::from_rgb(166, 186, 199);
 const BG: Color32 = Color32::from_rgb(9, 17, 26);
 fn standings_cols(l: usize) -> &'static [(&'static str, &'static str)] {
     match LEAGUES[l].1 {
@@ -54,11 +53,33 @@ fn standings_cols(l: usize) -> &'static [(&'static str, &'static str)] {
         ],
     }
 }
+fn decode_logo(bytes: &[u8]) -> Option<(ColorImage, bool)> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let (w, h) = reader.into_dimensions().ok()?;
+    if w == 0 || h == 0 || w > 2048 || h > 2048 {
+        return None;
+    }
+    let image = image::load_from_memory(bytes).ok()?;
+    let rgba = if w.max(h) > 128 {
+        image.thumbnail(128, 128)
+    } else {
+        image
+    }
+    .into_rgba8();
+    let (mut luma, mut n) = (0u64, 0u64);
+    for p in rgba.pixels().filter(|p| p[3] > 128) {
+        luma += 3 * p[0] as u64 + 6 * p[1] as u64 + p[2] as u64;
+        n += 1
+    }
+    Some((
+        ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba),
+        n > 0 && luma < 780 * n,
+    ))
+}
 fn league_art(tx: &Sender<Msg>, l: usize, v: &Value) {
-    if let Some(url) = list(&v["leagues"][0]["logos"])
-        .filter_map(|a| a["href"].as_str())
-        .find(|u| u.starts_with("https://a.espncdn.com/"))
-    {
+    if let Some(url) = best_logo(&v["leagues"][0]) {
         let _ = tx.send(Msg::LeagueArt(l, url.into()));
     }
 }
@@ -89,7 +110,7 @@ fn cache(url: &str) -> PathBuf {
 }
 enum Msg {
     LeagueArt(usize, String),
-    Photo(String, front::Photo),
+
     Cached(Source, Vec<Channel>),
     Upgrade(String),
     CacheSize(u64),
@@ -100,11 +121,10 @@ enum Msg {
     Profile(String, Value, Vec<Game>),
     Account(Source, String),
     Channels(Source, Vec<Channel>, String),
-    Logo(String, Vec<u8>),
+    Logo(String, Option<(ColorImage, bool)>),
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
-    Home,
     Watch,
     Account,
     Table,
@@ -138,7 +158,7 @@ struct App {
     date: NaiveDate,
     fav: HashSet<String>,
     pins: HashMap<String, String>,
-    logos: HashMap<String, std::sync::Arc<[u8]>>,
+    logos: HashMap<String, Option<(TextureHandle, bool)>>,
     waiting: HashSet<String>,
     channels: Vec<Channel>,
     source: Source,
@@ -166,7 +186,7 @@ struct App {
     upgrade: String,
     cache_size: u64,
     generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    front: front::Front,
+    leagues: HashMap<usize, String>,
 }
 impl App {
     fn new(cc: &eframe::CreationContext) -> Self {
@@ -196,7 +216,7 @@ impl App {
             );
         }
         ctx.set_fonts(fonts);
-        egui_extras::install_image_loaders(ctx);
+
         ctx.style_mut(|s| {
             s.spacing.button_padding = vec2(11., 6.);
             s.spacing.item_spacing = vec2(8., 7.);
@@ -237,7 +257,7 @@ impl App {
             table: Value::Null,
             league: 0,
             filter: None,
-            page: Page::Home,
+            page: Page::Watch,
             prev: vec![],
             next: vec![],
             date: today(),
@@ -271,7 +291,7 @@ impl App {
             upgrade: String::new(),
             cache_size: 0,
             generation: Default::default(),
-            front: Default::default(),
+            leagues: Default::default(),
         };
         #[cfg(debug_assertions)]
         if let Some(theme) =
@@ -377,12 +397,8 @@ impl App {
         let mut active = HashSet::new();
         for d in 0..3 {
             for l in 0..LEAGUES.len() {
-                if self.page == Page::Home || self.filter.is_none_or(|f| f == l) {
-                    let date = (if self.page == Page::Home {
-                        today()
-                    } else {
-                        self.date
-                    }) + Days::days(d);
+                if self.filter.is_none_or(|f| f == l) {
+                    let date = self.date + Days::days(d);
                     let url = board(l, date);
                     if date == today() {
                         active.insert(url.clone());
@@ -534,7 +550,7 @@ impl App {
             self.next.clear();
             self.search.clear();
         }
-        if page == Page::Home || page == Page::Watch {
+        if page == Page::Watch {
             self.request_scores(false);
         }
         if page == Page::Table {
@@ -553,9 +569,9 @@ impl App {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::LeagueArt(l, url) => {
-                    self.front.leagues.insert(l, url);
+                    self.leagues.insert(l, url);
                 }
-                Msg::Photo(id, photo) => self.accept_photo(id, photo, ctx),
+
                 Msg::Profile(id, info, games) => {
                     if let Some(p) = self
                         .profile
@@ -674,11 +690,15 @@ impl App {
                     self.waiting.remove(&url);
                     if self.logos.len() >= 384 {
                         for old in self.logos.keys().take(64).cloned().collect::<Vec<_>>() {
-                            ctx.forget_image(&format!("bytes://{}.png", old));
                             self.logos.remove(&old);
                         }
                     }
-                    self.logos.insert(url, b.into());
+                    self.logos.insert(
+                        url,
+                        b.map(|(img, dark)| {
+                            (ctx.load_texture("crest", img, TextureOptions::LINEAR), dark)
+                        }),
+                    );
                 }
                 _ => {}
             }
@@ -691,7 +711,7 @@ impl App {
             self.sources()
         }
         if self.last.elapsed().as_secs() > 90 && !self.busy {
-            self.logos.retain(|_, b| !b.is_empty());
+            self.logos.retain(|_, b| b.is_some());
             self.request_scores(false)
         }
         ctx.request_repaint_after(Duration::from_millis(
@@ -711,16 +731,23 @@ impl App {
         if !url.starts_with("https://") {
             return;
         }
-        if let Some(b) = self.logos.get(url) {
-            if !b.is_empty() {
-                Image::from_bytes(format!("bytes://{}.png", url), b.clone()).paint_at(ui, rect);
-                return;
+        if let Some(Some((texture, dark))) = self.logos.get(url) {
+            let v = texture.size_vec2();
+            let scale = (rect.width() / v.x).min(rect.height() / v.y);
+            if *dark {
+                ui.painter()
+                    .circle_filled(pos, size * 0.54, Color32::from_gray(238));
             }
+            let actual = Rect::from_center_size(pos, v * scale * if *dark { 0.89 } else { 1. });
+            ui.painter().image(
+                texture.id(),
+                actual,
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE,
+            );
         } else {
-            self.preload(url)
+            self.preload(url);
         }
-        ui.painter()
-            .circle_filled(pos, size * 0.4, Color32::from_white_alpha(22));
     }
     fn preload(&mut self, url: &String) {
         if url.starts_with("https://")
@@ -734,15 +761,13 @@ impl App {
                 let path = cache(&url);
                 let b = fs::read(&path)
                     .ok()
-                    .filter(|bytes| image::guess_format(bytes).is_ok())
+                    .and_then(|bytes| decode_logo(&bytes))
                     .or_else(|| {
-                        fetch(&url, 2_000_000).filter(|bytes| image::guess_format(bytes).is_ok())
-                    })
-                    .unwrap_or_default();
-                if !b.is_empty() && fs::metadata(&path).map_or(true, |m| m.len() != b.len() as u64)
-                {
-                    let _ = storage::atomic(&path, &b);
-                }
+                        let bytes = fetch(&url, 2_000_000)?;
+                        let image = decode_logo(&bytes)?;
+                        let _ = storage::atomic(&path, &bytes);
+                        Some(image)
+                    });
                 let _ = tx.send(Msg::Logo(url, b));
             });
         }
@@ -780,8 +805,17 @@ impl App {
         self.dialog = Some((g.clone(), menu || g.action(false) != 0));
     }
 
-    fn poster(&mut self, ui: &mut Ui, g: &Game, w: f32, h: f32, detail: bool) {
-        let (rect, r) = ui.allocate_exact_size(
+    fn fixture_row(&mut self, ui: &mut Ui, g: &Game, detail: bool) {
+        let w = ui.available_width();
+        let narrow = w < 540.;
+        let h = if narrow {
+            95.
+        } else if detail {
+            96.
+        } else {
+            72.
+        };
+        let (r, hit) = ui.allocate_exact_size(
             vec2(w, h),
             if detail {
                 Sense::hover()
@@ -789,185 +823,166 @@ impl App {
                 Sense::click()
             },
         );
-        if !ui.is_rect_visible(rect) {
+        if !ui.is_rect_visible(r) {
             return;
         }
-        let hover = r.hovered() && !detail;
-        let time = ui.input(|i| i.time);
-        let since = ui.data_mut(|d| {
-            let k = r.id.with("time");
-            if hover {
-                *d.get_temp_mut_or_insert_with(k, || time)
+        let p = ui.painter().clone();
+        p.rect_filled(
+            r,
+            7,
+            if hit.hovered() && !detail {
+                style::rgb(0x282b31)
             } else {
-                d.remove::<f64>(k);
-                time
-            }
-        });
-        let big = hover && time - since > 2.;
-        if hover {
-            ui.ctx().request_repaint_after(Duration::from_millis(80))
-        }
-        let zoom = ui
-            .ctx()
-            .animate_bool_with_time(r.id.with("zoom"), big, 0.22);
-        let boxr = rect.shrink(if detail { 0. } else { 4. * (1. - zoom) });
-        let c = boxr.center();
-        let painter = ui.painter().clone();
-        let p = &painter;
-        p.rect_filled(boxr, 18, Color32::from_rgb(22, 34, 48));
-        let mut mesh = Mesh::default();
-        for i in 0..=128u32 {
-            let t = i as f32 / 128.;
-            let x = boxr.left() + t * boxr.width();
-            let d = (18. - (x - boxr.left()).min(boxr.right() - x)).clamp(0., 18.);
-            let dy = 18. - (324. - d * d).sqrt();
-            for (y, lit) in [(boxr.top() + dy, 1.12), (boxr.bottom() - dy, 0.57)] {
-                let mut rgb = [0; 3];
-                for j in 0..3 {
-                    rgb[j] =
-                        (lit * (21.
-                            + (g.a.color[j] as f32 * (1. - t) + g.b.color[j] as f32 * t)
-                                * 0.69
-                                * (0.22 + (t - 0.5).abs() * 1.56))) as u8;
-                }
-                mesh.colored_vertex(pos2(x, y), Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
-            }
-            if i > 0 {
-                let n = i * 2;
-                mesh.add_triangle(n - 2, n - 1, n);
-                mesh.add_triangle(n, n - 1, n + 1);
-            }
-        }
-        p.add(Shape::mesh(mesh));
-        let faces = self.card_art(ui, g, boxr);
-        for (side, team) in [(-1., &g.a), (1., &g.b)] {
-            if let Some(bytes) = self.logos.get(&team.logo).filter(|b| !b.is_empty()) {
-                let image = Image::from_bytes(format!("bytes://{}.png", team.logo), bytes.clone())
-                    .tint(Color32::from_white_alpha(if detail { 2 } else { 1 }));
-                let mut art = ui.new_child(UiBuilder::new().max_rect(boxr));
-                art.set_clip_rect(ui.clip_rect().intersect(boxr.shrink(5.)));
-                image.paint_at(
-                    &art,
-                    Rect::from_center_size(c + vec2(side * w * 0.36, 0.), Vec2::splat(h * 1.3)),
-                );
-            }
-        }
-        p.rect_stroke(
-            boxr,
-            18,
-            Stroke::new(
-                1.0f32,
-                if hover {
-                    M
-                } else {
-                    Color32::from_white_alpha(38)
-                },
-            ),
-            StrokeKind::Inside,
+                self.paper()
+            },
         );
-        let text = |x, y, s: &str, size, col| {
-            p.text(
-                pos2(x, y),
-                Align2::CENTER_CENTER,
-                s,
-                FontId::proportional(size),
-                col,
-            );
+        let logo_size = if narrow {
+            30.
+        } else if detail {
+            52.
+        } else {
+            40.
         };
-        let top = boxr.top() + 21.;
-        text(
-            c.x,
-            top,
-            &format!(
-                "{}   ·   {}",
-                LEAGUES[g.l].0,
-                if g.state == 1 {
-                    "LIVE".to_owned()
-                } else {
-                    g.start.format("%a, %b %d").to_string()
-                }
-            ),
-            14.,
-            if g.state == 1 { Color32::LIGHT_RED } else { M },
+        let badge = if narrow { 21. } else { 28. };
+        let league = if narrow {
+            r.left_top() + vec2(18., 16.)
+        } else {
+            r.left_center() + vec2(26., 0.)
+        };
+        if let Some(url) = self.leagues.get(&g.l).cloned() {
+            self.artwork(ui, &url, Rect::from_center_size(league, Vec2::splat(badge)));
+        }
+        let label = LEAGUES[g.l].0;
+        let font = FontId::proportional(13.);
+        let limit = if narrow {
+            w - 142.
+        } else {
+            (w * 0.17).min(164.)
+        };
+        let galley = p.layout(label.into(), font, Color32::from_gray(185), limit.max(78.));
+        p.galley(
+            league + vec2(badge / 2. + 7., -galley.size().y / 2.),
+            galley,
+            Color32::WHITE,
         );
-        let size = if detail { (w * 0.14).min(98.) } else { 51. };
-        for (i, t) in [&g.a, &g.b].iter().enumerate() {
-            let x = c.x + w * if i == 0 { -0.31 } else { 0.31 };
-            let center = pos2(x, c.y - 5.);
-            if self.portrait(ui, &faces[i], center, size * 1.12) {
-                self.logo(ui, t, center + vec2(size * 0.41, size * 0.3), size * 0.44)
+        let live = g.state == 1;
+        let status = if live {
+            if self.hide || g.status.is_empty() {
+                "Live".into()
             } else {
-                self.logo(ui, t, center, size)
+                g.status.clone()
             }
-            let label = if detail && w > 510. {
-                t.name.as_str()
+        } else if g.state == 2 {
+            "Final".into()
+        } else {
+            g.start.format("%a %d %b").to_string()
+        };
+        let score = g.score(self.hide);
+        let left = if narrow {
+            r.left() + 12.
+        } else {
+            r.left() + limit + 68.
+        };
+        let x = if narrow {
+            r.right() - 57.
+        } else {
+            (left + r.right()) / 2.
+        };
+        let half = if score.len() > 10 { 74. } else { 53. };
+        let y = r.center().y;
+        let color = if live { self.accent() } else { Color32::WHITE };
+        p.text(
+            pos2(x, if narrow { y + 13. } else { y - 10. }),
+            Align2::CENTER_CENTER,
+            &score,
+            FontId::new(
+                if score.len() > 10 { 14. } else { 19. },
+                FontFamily::Name("Display".into()),
+            ),
+            color,
+        );
+        let status_pos = if narrow {
+            pos2(x, r.top() + 16.)
+        } else {
+            pos2(x, y + 15.)
+        };
+        p.with_clip_rect(
+            ui.clip_rect()
+                .intersect(Rect::from_center_size(status_pos, vec2(half * 2., 24.))),
+        )
+        .text(
+            status_pos,
+            Align2::CENTER_CENTER,
+            status,
+            FontId::proportional(12.),
+            Color32::from_gray(183),
+        );
+        for (i, t) in [&g.a, &g.b].iter().enumerate() {
+            let dir = if i == 0 { -1. } else { 1. };
+            let at = if narrow {
+                pos2(left + 15., r.top() + 45. + i as f32 * 33.)
+            } else {
+                pos2(x + dir * (half + logo_size / 2.), y)
+            };
+            self.logo(ui, t, at, logo_size);
+            let anchor = if narrow {
+                at + vec2(23., 0.)
+            } else {
+                at + vec2(dir * (logo_size / 2. + 10.), 0.)
+            };
+            let align = if narrow || i == 1 {
+                Align2::LEFT_CENTER
+            } else {
+                Align2::RIGHT_CENTER
+            };
+            let span = if narrow {
+                x - 53. - anchor.x
+            } else {
+                x - left - half - logo_size - 16.
+            };
+            let font = FontId::proportional(if detail { 17. } else { 15. });
+            let name = if p
+                .layout_no_wrap(t.name.clone(), font.clone(), Color32::WHITE)
+                .size()
+                .x
+                <= span
+                || t.code.is_empty()
+            {
+                &t.name
             } else {
                 &t.code
             };
-            text(
-                x,
-                c.y + size / 2. + 12.,
-                label,
-                if detail { 16. } else { 14. },
+            let clip = align.anchor_size(anchor, vec2(span.max(16.), 24.));
+            p.with_clip_rect(clip.intersect(ui.clip_rect())).text(
+                anchor,
+                align,
+                name,
+                font,
                 Color32::WHITE,
             );
-            if detail && !self.hide && !individual(g.l) {
-                text(x, c.y + size / 2. + 35., &t.record, 13., FAINT)
-            }
-        }
-        text(
-            c.x,
-            c.y - 6.,
-            &g.score(self.hide),
-            if detail { 32. } else { 22. },
-            Color32::WHITE,
-        );
-        if !self.hide && g.state != 0 {
-            text(c.x, c.y + 19., &g.status, 12., FAINT)
-        }
-        if detail {
-            text(
-                c.x,
-                boxr.bottom() - 18.,
-                &g.start
-                    .format("%A, %B %d, %Y   ·   %H:%M local")
-                    .to_string(),
-                14.,
-                Color32::WHITE,
-            );
-        }
-        if big {
-            r.clone().on_hover_text(format!(
-                "{}\n{}    {}\n{}",
-                g.title(),
-                g.start.format("%a %d %b, %H:%M"),
-                LEAGUES[g.l].0,
-                g.venue
-            ));
         }
         if !detail {
-            let hold = r.is_pointer_button_down_on()
+            let held = hit.is_pointer_button_down_on()
                 && ui.input(|i| {
                     i.pointer
                         .press_start_time()
                         .is_some_and(|s| i.time - s > 0.55)
                         && !i.pointer.is_decidedly_dragging()
                 });
-            if r.is_pointer_button_down_on() {
+            if hit.is_pointer_button_down_on() {
                 ui.ctx().request_repaint();
             }
-            if hold || r.secondary_clicked() {
+            if held || hit.secondary_clicked() {
                 self.open(g, true)
-            } else if r.clicked() {
+            } else if hit.clicked() {
                 self.open(g, false)
             }
+            hit.on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(g.title());
         }
     }
     fn filters(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            if self.page == Page::Watch && ui.button("Live TV").clicked() {
-                self.go(Page::Guide)
-            }
             ComboBox::from_id_salt("league-select")
                 .selected_text(self.filter.map(|l| LEAGUES[l].0).unwrap_or("All leagues"))
                 .width(132.)
@@ -1031,19 +1046,6 @@ impl App {
             })
             .cloned()
             .collect();
-        let mut featured: Vec<_> = games
-            .iter()
-            .filter(|g| {
-                self.favorite(g)
-                    && sportshub::fixture_rank(
-                        g.state,
-                        g.start.timestamp_millis(),
-                        Local::now().timestamp_millis(),
-                        1,
-                    ) >= 0
-            })
-            .collect();
-        featured.sort_by_key(|g| g.state != 1);
         {
             let scroll = ScrollArea::vertical().id_salt((
                 "feed",
@@ -1065,11 +1067,18 @@ impl App {
             if compact {
                 self.filters(ui);
             }
-            self.spotlight(ui, &games);
+
             let mut count = 0;
-            for (k, name) in ["Live now", "Scheduled", "Tomorrow", "In two days", "Final"]
-                .iter()
-                .enumerate()
+            for (k, name) in [
+                "Live now",
+                "Scheduled",
+                "Tomorrow",
+                "In two days",
+                "Final",
+                "Upcoming",
+            ]
+            .iter()
+            .enumerate()
             {
                 let row: Vec<_> = games
                     .iter()
@@ -1080,7 +1089,8 @@ impl App {
                             1 => g.state == 0 && d == 0,
                             2 => g.state == 0 && d == 1,
                             3 => g.state == 0 && d == 2,
-                            _ => d == 0 && g.state == 2,
+                            4 => d == 0 && g.state == 2,
+                            _ => self.page == Page::Teams && d > 2 && g.state == 0,
                         }
                     })
                     .collect();
@@ -1093,35 +1103,12 @@ impl App {
                     ui.heading(*name);
                     ui.colored_label(self.accent(), row.len().to_string());
                 });
-                let viewport = ui.available_width();
-                let card_width = ((viewport + 9.) / ((viewport / 264.).floor().clamp(1., 6.)) - 9.)
-                    .clamp(248., 350.);
-                ScrollArea::horizontal().id_salt(k).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        for g in row {
-                            self.poster(ui, g, card_width, card_width * 0.55, false)
-                        }
-                    });
-                });
-            }
-            if count == 0 && !self.busy && featured.is_empty() {
-                ui.add_space(35.);
-                ui.heading("No matches available");
-                ui.label("Try another date or league, or refresh the schedule.");
-            }
-            if self.page == Page::Teams {
-                for g in featured.iter().skip(1).take(25) {
-                    if ui
-                        .button(format!(
-                            "{}    {}",
-                            g.start.format("%a %d %b %H:%M"),
-                            g.title()
-                        ))
-                        .clicked()
-                    {
-                        self.open(g, false)
-                    }
+                for g in row {
+                    self.fixture_row(ui, g, false)
                 }
+            }
+            if count == 0 && !self.busy && !(self.page == Page::Teams && self.fav.is_empty()) {
+                ui.label("No matches for this date or competition.");
             }
         });
     }
@@ -1143,13 +1130,14 @@ impl App {
             ui.spinner();
             return;
         }
+        let table = std::mem::take(&mut self.table);
         let mut selected_team = None;
         let mut follow = None;
         ScrollArea::both()
             .id_salt(("standings", self.league))
             .show(ui, |ui| {
                 let mut count = 0;
-                for group in list(&self.table["children"]).chain(std::iter::once(&self.table)) {
+                for group in list(&table["children"]).chain(std::iter::once(&table)) {
                     let rows = &group["standings"]["entries"];
                     if !rows.is_array() {
                         continue;
@@ -1179,8 +1167,12 @@ impl App {
                                 follow = Some(k)
                             }
                             ui.label(format!("{:2}", i + 1));
+                            let (r, _) = ui.allocate_exact_size(Vec2::splat(25.), Sense::hover());
+                            if ui.is_rect_visible(r) {
+                                self.logo(ui, &t, r.center(), 25.);
+                            }
                             if ui
-                                .add_sized([210., 28.], Button::new(&t.name).truncate())
+                                .add_sized([177., 28.], Button::new(&t.name).truncate())
                                 .clicked()
                             {
                                 selected_team = Some(t.clone())
@@ -1205,6 +1197,7 @@ impl App {
         if let Some(k) = follow {
             self.follow(k)
         }
+        self.table = table;
     }
     fn channel_list(&mut self, ui: &mut Ui, game: Option<&Game>) {
         if self.channels.is_empty() {
@@ -1315,7 +1308,7 @@ impl App {
             ui.horizontal_wrapped(|ui|{
             if ui.button("Check for updates").clicked(){self.upgrade="Checking releases…".into();let tx=self.tx.clone();thread::spawn(move||{let _=tx.send(Msg::Upgrade(storage::check_release()));});}
             ui.hyperlink_to("Releases","https://github.com/RaminAmiri/SportsHub/releases");
-            if ui.button("Clear sports cache").clicked(){let tx=self.tx.clone();self.logos.clear();self.front=Default::default();thread::spawn(move||{let _=tx.send(Msg::CacheSize(storage::trim(&dir(),0)));});}
+            if ui.button("Clear sports cache").clicked(){let tx=self.tx.clone();self.logos.clear();thread::spawn(move||{let _=tx.send(Msg::CacheSize(storage::trim(&dir(),0)));});}
             ui.small(format!("Last cache scan   {:.1} MB",self.cache_size as f64/1048576.));
             });
             ui.label(&self.upgrade);
@@ -1359,24 +1352,6 @@ impl eframe::App for App {
         if std::env::args().any(|a| a == "--team-test") && self.profile.is_none() {
             if let Some(g) = self.games.iter().find(|g| g.l == 0).cloned() {
                 self.team_profile(g.l, g.a);
-            }
-        }
-        #[cfg(debug_assertions)]
-        if std::env::args().any(|a| a == "--lineup-test") && self.dialog.is_none() {
-            if let Some(g) = self
-                .games
-                .iter()
-                .find(|g| {
-                    g.state != 0
-                        && g.l
-                            == std::env::args()
-                                .find_map(|a| a.strip_prefix("--sport=")?.parse::<usize>().ok())
-                                .unwrap_or(0)
-                })
-                .cloned()
-            {
-                self.dialog = Some((g, false));
-                self.tab = sports::Tab::Lineups;
             }
         }
         #[cfg(debug_assertions)]
@@ -1455,9 +1430,6 @@ impl eframe::App for App {
             self.island(ctx);
         }
         self.advanced(ctx);
-        if !cinema {
-            self.rails(ctx)
-        }
         CentralPanel::default()
             .frame(
                 Frame::NONE
@@ -1480,19 +1452,8 @@ impl eframe::App for App {
                     self.overlay(ui);
                     return;
                 }
-                if ui.ctx().screen_rect().width() < 640. {
-                    self.mobile_nav(ui);
-                }
-                let t = ctx.animate_value_with_time(
-                    Id::new("switch-page"),
-                    self.page as u8 as f32,
-                    0.2,
-                );
-                let delta = (t - self.page as u8 as f32).abs().min(1.);
-                ui.add_space(3. + 9. * delta);
-                ui.set_opacity(1. - 0.38 * delta);
+                self.tabs(ui);
                 match self.page {
-                    Page::Home => self.front_page(ui),
                     Page::Watch | Page::Teams => self.home(ui),
                     Page::Account => self.account_page(ui),
                     Page::Table => self.tables(ui),
@@ -1510,7 +1471,7 @@ impl eframe::App for App {
                         "dashboard_ms={} games={} loaded_images={} refresh_pending={}",
                         self.first_frame.unwrap_or_default(),
                         self.games.len(),
-                        self.logos.values().filter(|b| !b.is_empty()).count(),
+                        self.logos.values().filter(|b| b.is_some()).count(),
                         self.busy
                     ),
                 );
@@ -1531,15 +1492,7 @@ impl eframe::App for App {
                     let w = (ctx.screen_rect().width() - 52.).min(755.);
                     ui.set_width(w);
                     ScrollArea::vertical()
-                        .auto_shrink([false, self.tab != sports::Tab::Lineups])
-                        .min_scrolled_height((ctx.screen_rect().height() - 95.).clamp(
-                            100.,
-                            if self.tab == sports::Tab::Lineups {
-                                660.
-                            } else {
-                                490.
-                            },
-                        ))
+                        .min_scrolled_height((ctx.screen_rect().height() - 95.).clamp(100., 330.))
                         .max_height(ctx.screen_rect().height() - 75.)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -1551,7 +1504,7 @@ impl eframe::App for App {
                                 });
                             });
                             if self.tab == sports::Tab::Overview {
-                                self.poster(ui, &g, w, 265., true);
+                                self.fixture_row(ui, &g, true);
                                 glass::glass().fill(self.base()).show(ui, |ui| {
                                     ui.set_width(w - 26.);
                                     ui.horizontal_wrapped(|ui| {

@@ -5,7 +5,7 @@ pub enum Tab {
     #[default]
     Overview,
     Stats,
-    Lineups,
+
     Timeline,
 }
 
@@ -14,7 +14,6 @@ pub struct Profile {
     pub team: Team,
     pub info: Value,
     pub games: Vec<Game>,
-    pub selected: Option<Value>,
 }
 
 fn value(v: &Value) -> String {
@@ -50,17 +49,6 @@ fn outcome(g: &Game, id: &str) -> Option<&'static str> {
     } else {
         "D"
     })
-}
-fn roster(v: &Value) -> Vec<&Value> {
-    let mut out = vec![];
-    for entry in list(v) {
-        if entry["items"].is_array() {
-            out.extend(list(&entry["items"]))
-        } else {
-            out.push(entry)
-        }
-    }
-    out
 }
 fn events(v: &Value) -> Vec<&Value> {
     for key in ["keyEvents", "plays", "scoringPlays", "commentary"] {
@@ -108,121 +96,6 @@ fn stats(ui: &mut Ui, v: &Value, g: &Game) {
         ui.label("No team statistics have been published yet.");
     }
 }
-pub(super) fn player_details(ui: &mut Ui, athlete: &Value) {
-    let title = field(athlete, &["displayName", "fullName", "shortName"]);
-    ui.heading(title);
-    let facts = [
-        value(&athlete["position"]["displayName"]),
-        value(&athlete["position"]["name"]),
-        value(&athlete["jersey"])
-            .chars()
-            .next()
-            .map(|_| format!("#{}", value(&athlete["jersey"])))
-            .unwrap_or_default(),
-        athlete["age"]
-            .as_i64()
-            .map(|n| format!("{n} years"))
-            .unwrap_or_default(),
-        value(&athlete["citizenship"]),
-        value(&athlete["displayHeight"]),
-        value(&athlete["displayWeight"]),
-        value(&athlete["birthPlace"]["city"]),
-    ];
-    let mut seen = HashSet::new();
-    ui.label(
-        facts
-            .into_iter()
-            .filter(|s| !s.is_empty() && seen.insert(s.clone()))
-            .collect::<Vec<_>>()
-            .join("   ·   "),
-    );
-}
-fn lineup(ui: &mut Ui, v: &Value, g: &Game, hide: bool) -> Option<Team> {
-    let mut target = None;
-    ui.columns(2, |cols| {
-        for (col, t) in cols.iter_mut().zip([&g.a, &g.b]) {
-            fn side<'a>(key: &'a Value, id: &str) -> &'a Value {
-                list(key)
-                    .find(|x| x["team"]["id"] == id)
-                    .unwrap_or(&Value::Null)
-            }
-            let soccer = side(&v["rosters"], &t.id);
-            let players = side(&v["boxscore"]["players"], &t.id);
-            col.colored_label(
-                col.visuals().text_color(),
-                format!("{}   {}", t.name, value(&soccer["formation"])),
-            );
-            let mut count = 0;
-            for group in std::iter::once(soccer).chain(list(&players["statistics"])) {
-                let entries = if group["roster"].is_array() {
-                    &group["roster"]
-                } else {
-                    &group["athletes"]
-                };
-                if let Some(name) = group["name"].as_str() {
-                    col.strong(name);
-                }
-                for row in list(entries) {
-                    let a = &row["athlete"];
-                    let name = field(a, &["displayName", "fullName"]);
-                    if name.is_empty() {
-                        continue;
-                    }
-                    count += 1;
-                    let marker = match row["starter"].as_bool() {
-                        Some(true) => "XI",
-                        Some(false) => "Sub",
-                        _ => "",
-                    };
-                    let marker = if soccer.is_null() {
-                        if row["starter"] == true {
-                            "Start"
-                        } else if row["didNotPlay"] == true {
-                            "DNP"
-                        } else {
-                            ""
-                        }
-                    } else {
-                        marker
-                    };
-                    col.push_id((t.id.clone(), count), |ui| {
-                        ui.collapsing(format!("{}   {}", marker, name), |ui| {
-                            player_details(ui, a);
-                            if !hide {
-                                ui.horizontal_wrapped(|ui| {
-                                    for (i, stat) in list(&row["stats"]).enumerate() {
-                                        let (label, n) = if stat.is_object() {
-                                            (
-                                                field(
-                                                    stat,
-                                                    &["shortDisplayName", "displayName", "name"],
-                                                ),
-                                                field(stat, &["displayValue", "value"]),
-                                            )
-                                        } else {
-                                            (value(&group["labels"][i]), value(stat))
-                                        };
-                                        if !label.is_empty() && !n.is_empty() {
-                                            ui.label(format!("{label}  {n}"));
-                                        }
-                                    }
-                                });
-                            }
-                        });
-                    });
-                }
-            }
-            if count == 0 {
-                col.label("Lineup not available yet.");
-            }
-            if col.button("Team profile").clicked() {
-                target = Some(t.clone())
-            }
-        }
-    });
-    target
-}
-
 impl App {
     pub(super) fn team_profile(&mut self, l: usize, t: Team) {
         let id = key(l, &t);
@@ -235,11 +108,10 @@ impl App {
             team: t,
             info: Value::Null,
             games: vec![],
-            selected: None,
         });
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let info = data::json(&format!("{url}?enable=roster")).unwrap_or(json!({}));
+            let info = data::json(&url).unwrap_or(json!({}));
             let games = data::json(&format!("{url}/schedule"))
                 .map(|v| parse(&v, l))
                 .unwrap_or_default();
@@ -247,7 +119,7 @@ impl App {
         });
     }
     pub(super) fn profile_window(&mut self, ctx: &Context) {
-        let Some(mut p) = self.profile.take() else {
+        let Some(p) = self.profile.take() else {
             return;
         };
         let mut follow = None;
@@ -318,54 +190,6 @@ impl App {
                         }
                     });
                 }
-                ui.separator();
-                if p.selected.is_none() {
-                    p.selected = roster(&team["athletes"]).first().map(|a| (*a).clone());
-                }
-                if let Some(a) = &p.selected {
-                    glass::glass().show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            let url = photo(a);
-                            if url.starts_with("https://") {
-                                let (rect, _) =
-                                    ui.allocate_exact_size(vec2(100., 74.), Sense::hover());
-                                self.artwork(ui, &url, rect);
-                            }
-                            ui.vertical(|ui| {
-                                player_details(ui, a);
-                            });
-                        });
-                    });
-                }
-                let players = roster(&team["athletes"]);
-                ui.strong(format!("Squad   ·   {}", players.len()));
-                if players.is_empty() {
-                    ui.label("Roster unavailable for this team.");
-                }
-                ScrollArea::vertical()
-                    .id_salt(&p.team.id)
-                    .min_scrolled_height(88.)
-                    .max_height((ctx.screen_rect().height() - 350.).clamp(88., 320.))
-                    .show(ui, |ui| {
-                        for a in players {
-                            let label = format!(
-                                "{}    {}    {}",
-                                value(&a["jersey"]),
-                                field(a, &["displayName", "fullName"]),
-                                field(&a["position"], &["abbreviation", "displayName"])
-                            );
-                            if ui
-                                .selectable_label(
-                                    p.selected.as_ref().is_some_and(|s| s["id"] == a["id"]),
-                                    label,
-                                )
-                                .clicked()
-                            {
-                                p.selected = Some(a.clone());
-                            }
-                        }
-                    });
             });
         if !close && !modal.should_close() {
             self.profile = Some(p);
@@ -402,7 +226,6 @@ impl App {
             for (tab, title) in [
                 (Tab::Overview, "Overview"),
                 (Tab::Stats, "Game stats"),
-                (Tab::Lineups, "Lineups"),
                 (Tab::Timeline, "Timeline"),
             ] {
                 if ui.selectable_label(self.tab == tab, title).clicked() {
@@ -447,7 +270,7 @@ impl App {
                 let _ = tx.send(Msg::Stats(request_key, v));
             });
         }
-        if self.hide && self.tab != Tab::Lineups {
+        if self.hide {
             ui.label("Reveal scores to view this section.");
             return;
         }
@@ -457,12 +280,6 @@ impl App {
         }
         match self.tab {
             Tab::Stats => stats(ui, &self.stats, g),
-            Tab::Lineups => {
-                self.board_view(ui, g);
-                if let Some(t) = lineup(ui, &self.stats, g, self.hide) {
-                    self.team_profile(g.l, t)
-                }
-            }
             Tab::Timeline => {
                 let rows = events(&self.stats);
                 if rows.is_empty() {
@@ -492,31 +309,9 @@ impl App {
     }
 }
 
-pub(super) fn photo(a: &Value) -> String {
-    a["headshot"]
-        .as_str()
-        .or_else(|| a["headshot"]["href"].as_str())
-        .unwrap_or_default()
-        .to_string()
-}
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn supports_both_photo_formats() {
-        let a = json!({"headshot":"https://example.org/a.png"});
-        assert_eq!(
-            photo(&a),
-            photo(&json!({"headshot":{"href":"https://example.org/a.png"}}))
-        );
-        assert!(photo(&Value::Null).is_empty())
-    }
-    #[test]
-    fn grouped_and_flat_squads() {
-        let rows = json!([{"items":[{"id":"a"},{"id":"b"}]},{"id":"c"}]);
-        assert_eq!(roster(&rows).len(), 3);
-        assert!(roster(&Value::Null).is_empty())
-    }
     #[test]
     fn timeline_handles_missing_events() {
         let v = json!({"keyEvents":[{}],"plays":[{"text":"start"},{"text":"finish"}]});
