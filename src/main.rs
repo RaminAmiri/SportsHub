@@ -296,7 +296,7 @@ impl App {
             show_table: false,
             show_channels: false,
             date: today(),
-            fav: serde_json::from_value(p["teams"].clone()).unwrap_or_default(),
+            fav: selection::load_teams(&p),
             pins: serde_json::from_value(p["pins"].clone()).unwrap_or_default(),
             logos: HashMap::new(),
             waiting: HashSet::new(),
@@ -451,7 +451,7 @@ impl App {
         app
     }
     fn save_config(&mut self) {
-        let mut v = json!({"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"competitions":self.selection.saved(),"theme":self.theme,"hide":self.hide,"teams":self.fav,"pins":self.pins});
+        let mut v = json!({"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"hide":self.hide,"teams":self.fav,"pins":self.pins});
         if !dir().join("sources.bin").exists() && self.source.configured() {
             let old = read_json(dir().join("preferences.json"));
             if old["playlist"].is_string() {

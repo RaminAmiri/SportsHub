@@ -4,7 +4,7 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
-## Version 0.25.0
+## Version 0.26.0
 
 Settings now uses shared control heights and label columns. Buffer duration, program guide actions and automatic refresh align across pages. Related buttons and theme cards share consistent widths. Narrow layouts wrap controls when space is limited.
 
@@ -54,7 +54,7 @@ In Matches, choose a date and drag a row sideways to browse its posters. Live no
 
 ## Version 0.15.0
 
-Open Settings → Sports & Leagues to browse 220 football competitions and 77 competitions across 15 other sports. Search by sport, competition or country. Select shown and Clear shown apply to the current sport’s filtered results. Changes save automatically. Restore defaults keeps the original 20 competitions. Availability varies by season and ESPN coverage.
+Open Settings → Sports & Leagues to browse 220 football competitions and 48 competitions across eight other sports. Drag a sport up or down to save its place in Settings. Search by sport, competition or country. Select shown and Clear shown apply to the current sport’s filtered results. Changes save automatically. Restore defaults keeps the original 20 competitions. Availability varies by season and ESPN coverage.
 
 ## Version 0.14.0
 
