@@ -3,6 +3,7 @@ mod provider;
 use provider::Source;
 mod data;
 mod player;
+mod selection;
 mod sports;
 mod storage;
 mod style;
@@ -164,6 +165,7 @@ mod glass;
 mod live;
 use live::Live;
 struct App {
+    selection: selection::Selection,
     theme: usize,
     active_theme: Option<usize>,
     diagnostics: bool,
@@ -270,6 +272,7 @@ impl App {
                 ..Default::default()
             });
         let mut app = Self {
+            selection: selection::Selection::load(&p),
             theme: p["theme"].as_u64().unwrap_or(0).min(4) as usize,
             active_theme: None,
             diagnostics: std::env::args().any(|a| a == "--startup-check"),
@@ -320,7 +323,11 @@ impl App {
             upgrade: String::new(),
             cache_size: 0,
             generation: Default::default(),
-            leagues: Default::default(),
+            leagues: FOOTBALL
+                .iter()
+                .filter(|r| !r.3.is_empty())
+                .map(|r| (r.0, r.3.to_owned()))
+                .collect(),
         };
         #[cfg(debug_assertions)]
         if let Some(theme) =
@@ -397,12 +404,17 @@ impl App {
             app.filter = Some(l);
             app.date = d;
         }
+        #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--league-test") {
+            app.selection.tab = true;
+            app.page = Page::Settings;
+        }
         app.request_scores(false);
         app.sources();
         app
     }
     fn save_config(&mut self) {
-        let mut v = json!({"theme":self.theme,"hide":self.hide,"teams":self.fav,"pins":self.pins});
+        let mut v = json!({"competitions":self.selection.saved(),"theme":self.theme,"hide":self.hide,"teams":self.fav,"pins":self.pins});
         if !dir().join("sources.bin").exists() && self.source.configured() {
             let old = read_json(dir().join("preferences.json"));
             if old["playlist"].is_string() {
@@ -422,23 +434,39 @@ impl App {
         let n = self.seq;
         self.busy = true;
         self.last = Instant::now();
+        let enabled = std::sync::Arc::new(self.selection.enabled.clone());
         let mut jobs = vec![];
         let mut active = HashSet::new();
+        let bulk =
+            self.filter.is_none() && FOOTBALL.iter().filter(|r| enabled.contains(&r.0)).count() > 1;
         for d in 0..3 {
-            for l in 0..LEAGUES.len() {
-                if self.filter.is_none_or(|f| f == l) {
-                    let date = self.date + Days::days(d);
-                    let url = board(l, date);
-                    if date == today() {
-                        active.insert(url.clone());
-                    }
-                    jobs.push((l, url))
+            let date = self.date + Days::days(d);
+            if bulk {
+                let url=format!("https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates={}&limit=1000",date.format("%Y%m%d"));
+                if date == today() {
+                    active.insert(url.clone());
                 }
+                jobs.push((None, url));
+            }
+            for (l, (_, path)) in LEAGUES.iter().enumerate() {
+                if !enabled.contains(&l)
+                    || self.filter.is_some_and(|id| id != l)
+                    || (bulk && path.starts_with("soccer/"))
+                {
+                    continue;
+                }
+                let url = board(l, date);
+                if date == today() {
+                    active.insert(url.clone());
+                }
+                jobs.push((Some(l), url))
             }
         }
         for id in &self.fav {
-            if let Some(job) = schedule(id) {
-                jobs.push(job)
+            if let Some((l, url)) = schedule(id) {
+                if enabled.contains(&l) && self.filter.is_none_or(|f| l == f) {
+                    jobs.push((Some(l), url));
+                }
             }
         }
         let generation = self.generation.clone();
@@ -465,8 +493,10 @@ impl App {
                     {
                         recent.insert(url.clone());
                     }
-                    league_art(&tx, *l, &v);
-                    cached.extend(parse(&v, *l));
+                    if let Some(l) = l {
+                        league_art(&tx, *l, &v);
+                    }
+                    cached.extend(selection::unpack(&v, *l, &enabled));
                 }
             }
             if !cached.is_empty() {
@@ -482,6 +512,7 @@ impl App {
                     .iter()
                     .cloned()
                     .map(|(l, url)| {
+                        let enabled = enabled.clone();
                         let tx = tx.clone();
                         let generation = generation.clone();
                         thread::spawn(move || {
@@ -492,8 +523,11 @@ impl App {
                                 return false;
                             }
                             let _ = storage::atomic(&cache(&url), v.to_string().as_bytes());
-                            league_art(&tx, l, &v);
-                            tx.send(Msg::Scores(n, parse(&v, l))).is_ok()
+                            if let Some(id) = l {
+                                league_art(&tx, id, &v);
+                            }
+                            tx.send(Msg::Scores(n, selection::unpack(&v, l, &enabled)))
+                                .is_ok()
                         })
                     })
                     .collect();
@@ -508,6 +542,9 @@ impl App {
     }
     fn merge(&mut self, items: Vec<Game>, ctx: &Context) {
         for g in items {
+            if !self.selection.enabled.contains(&g.l) {
+                continue;
+            }
             if let Some(old) = self.games.iter_mut().find(|x| x.id == g.id && x.l == g.l) {
                 if old.state <= g.state {
                     *old = g
@@ -735,7 +772,7 @@ impl App {
         if self.source.configured() && !self.loading && Instant::now() >= self.next_sync {
             self.sources()
         }
-        if self.last.elapsed().as_secs() > 90 && !self.busy {
+        if self.last.elapsed().as_secs() > 90 && !self.busy && !self.selection.dirty {
             self.logos.retain(|_, b| b.is_some());
             self.request_scores(false)
         }
@@ -1024,6 +1061,9 @@ impl App {
                     ui.selectable_value(&mut chosen, (None, true), "My teams");
                     ui.separator();
                     for (l, (name, _)) in LEAGUES.iter().enumerate() {
+                        if !self.selection.enabled.contains(&l) {
+                            continue;
+                        }
                         ui.selectable_value(&mut chosen, (Some(l), false), *name);
                     }
                     if chosen != (self.filter, self.favorites_only) {
@@ -1063,6 +1103,15 @@ impl App {
         });
     }
     fn home(&mut self, ui: &mut Ui) {
+        if self.selection.enabled.is_empty() {
+            ui.label("No sports selected.");
+            if ui.button("Choose sports and leagues").clicked() {
+                self.page = Page::Settings;
+                self.selection.tab = true;
+            }
+            return;
+        }
+
         let compact = ui.available_height() < 430. || ui.available_width() < 560.;
         if !compact {
             self.filters(ui);
@@ -1071,7 +1120,9 @@ impl App {
             .games
             .iter()
             .filter(|g| {
-                self.filter.is_none_or(|l| g.l == l) && (!self.favorites_only || self.favorite(g))
+                self.selection.enabled.contains(&g.l)
+                    && self.filter.is_none_or(|l| g.l == l)
+                    && (!self.favorites_only || self.favorite(g))
             })
             .cloned()
             .collect();
@@ -1265,7 +1316,7 @@ impl App {
                 }
             });
     }
-    fn settings(&mut self, ui: &mut Ui) {
+    fn general_settings(&mut self, ui: &mut Ui) {
         ScrollArea::vertical().show(ui,|ui|{
             if ui.checkbox(&mut self.hide,"Hide scores").changed(){self.save_config()}
  ui.collapsing("Appearance",|ui|self.themes(ui));

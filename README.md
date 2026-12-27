@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.15.0
+
+Open Settings → Sports & Leagues to choose what appears in Matches. Search 220 football competitions by name or country, filter by region or show only selected leagues. Select shown and Clear shown affect the filtered list. Changes save automatically. Restore defaults enables 12 football competitions and one competition for each of eight other sports.
+
 ## Version 0.14.0
 
 The window bar contains Matches and Settings. Choose My teams in the league filter, or select a league to open its standings. Channels is available in Matches after IPTV setup. Hide scores and Appearance are in Settings.
@@ -16,7 +20,7 @@ Install the x64 MSI or extract the portable ZIP and run SportsHub.exe with libmp
 
 ## First use
 
-- Matches loads public ESPN feeds for 23 competitions. Use Refresh to reload scores and channels. League coverage varies.
+- Matches loads public ESPN feeds for selected competitions. Use Refresh to reload scores and channels. League coverage varies.
 - In Settings select Xtream Codes. Enter your provider's server URL including the protocol and port, username and password, then choose Connect & save. The XMLTV guide loads automatically unless you supply a custom guide. Try HLS if your provider does not support MPEG-TS.
 - Alternatively select M3U playlist and enter a URL or local file path plus an optional XMLTV guide. The app keeps both configurations with one active at a time. Switching takes effect after a successful connection.
 - New logins and playlist URLs are protected with Windows DPAPI in profile/sources.bin. Do not share your profile folder. Use HTTPS where supported. HTTP connections transmit credentials unencrypted.

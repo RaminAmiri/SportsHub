@@ -1,31 +1,7 @@
 use chrono::{DateTime, Local, NaiveDate};
 use serde_json::Value as V;
 use std::{io::Read, sync::OnceLock, time::Duration};
-pub const LEAGUES: &[(&str, &str)] = &[
-    ("NBA", "basketball/nba"),
-    ("Premier League", "soccer/eng.1"),
-    ("NFL", "football/nfl"),
-    ("NHL", "hockey/nhl"),
-    ("LaLiga", "soccer/esp.1"),
-    ("Champions League", "soccer/uefa.champions"),
-    ("Serie A", "soccer/ita.1"),
-    ("Bundesliga", "soccer/ger.1"),
-    ("MLB", "baseball/mlb"),
-    ("Ligue 1", "soccer/fra.1"),
-    ("MLS", "soccer/usa.1"),
-    ("Europa League", "soccer/uefa.europa"),
-    ("Championship", "soccer/eng.2"),
-    ("Eredivisie", "soccer/ned.1"),
-    ("Primeira Liga", "soccer/por.1"),
-    ("Süper Lig", "soccer/tur.1"),
-    ("WNBA", "basketball/wnba"),
-    ("ATP", "tennis/atp"),
-    ("WTA", "tennis/wta"),
-    ("UFC", "mma/ufc"),
-    ("Big Bash", "cricket/8044"),
-    ("IPL", "cricket/8048"),
-    ("NCAA Volleyball", "volleyball/womens-college-volleyball"),
-];
+include!("catalog.rs");
 pub fn fetch(url: &str, max: u64) -> Option<Vec<u8>> {
     static HTTP: OnceLock<ureq::Agent> = OnceLock::new();
     let mut b = vec![];
@@ -235,48 +211,49 @@ pub fn parse(v: &V, l: usize) -> Vec<Game> {
         return contests(v, l);
     }
     list(&v["events"])
-        .filter_map(|e| {
-            let c = &e["competitions"][0];
-            let sides = c["competitors"].as_array()?;
-            if sides.len() < 2 {
-                return None;
-            }
-            let a = if sides[0]["homeAway"] == "home" && !LEAGUES[l].1.starts_with("soccer") {
-                1
-            } else {
-                0
-            };
-            let status = if e["status"].is_object() {
-                &e["status"]["type"]
-            } else {
-                &c["status"]["type"]
-            };
-            Some(Game {
-                l,
-                id: text(&e["id"]),
-                a: team(&sides[a]),
-                b: team(&sides[1 - a]),
-                start: {
-                    let t = e["date"].as_str()?;
-                    DateTime::parse_from_rfc3339(t)
-                        .or_else(|_| DateTime::parse_from_str(t, "%Y-%m-%dT%H:%M%#z"))
-                        .ok()?
-                }
-                .with_timezone(&Local),
-                state: match status["state"].as_str() {
-                    Some("in") => 1,
-                    Some("post") => 2,
-                    _ => 0,
-                },
-                status: text(&status["shortDetail"]),
-                venue: text(&c["venue"]["fullName"]),
-                networks: list(&c["broadcasts"])
-                    .flat_map(|x| list(&x["names"]))
-                    .map(text)
-                    .collect(),
-            })
-        })
+        .filter_map(|e| parse_game(e, l))
         .collect()
+}
+pub fn parse_game(e: &V, l: usize) -> Option<Game> {
+    let c = &e["competitions"][0];
+    let sides = c["competitors"].as_array()?;
+    if sides.len() < 2 {
+        return None;
+    }
+    let a = if sides[0]["homeAway"] == "home" && !LEAGUES[l].1.starts_with("soccer") {
+        1
+    } else {
+        0
+    };
+    let status = if e["status"].is_object() {
+        &e["status"]["type"]
+    } else {
+        &c["status"]["type"]
+    };
+    Some(Game {
+        l,
+        id: text(&e["id"]),
+        a: team(&sides[a]),
+        b: team(&sides[1 - a]),
+        start: {
+            let t = e["date"].as_str()?;
+            DateTime::parse_from_rfc3339(t)
+                .or_else(|_| DateTime::parse_from_str(t, "%Y-%m-%dT%H:%M%#z"))
+                .ok()?
+        }
+        .with_timezone(&Local),
+        state: match status["state"].as_str() {
+            Some("in") => 1,
+            Some("post") => 2,
+            _ => 0,
+        },
+        status: text(&status["shortDetail"]),
+        venue: text(&c["venue"]["fullName"]),
+        networks: list(&c["broadcasts"])
+            .flat_map(|x| list(&x["names"]))
+            .map(text)
+            .collect(),
+    })
 }
 pub fn board(l: usize, date: NaiveDate) -> String {
     format!(

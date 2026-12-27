@@ -40,6 +40,10 @@ impl App {
                         }
                         if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() && !active {
                             self.page = page;
+                            if page == Page::Watch && self.selection.dirty {
+                                self.selection.dirty = false;
+                                self.request_scores(false);
+                            }
                             self.reveal = false;
                             self.search.clear();
                         }
