@@ -291,8 +291,7 @@ impl App {
                 )
                 .show(ctx, |ui| {
                     ui.set_width(w);
-                    ui.spacing_mut().item_spacing = vec2(12., 8.);
-                    ui.spacing_mut().button_padding = vec2(11., 7.);
+                    style::form_spacing(ui);
                     ui.horizontal(|ui| {
                         ui.heading("Playback");
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -342,7 +341,7 @@ impl App {
                                 TextEdit::singleline(&mut tools.search)
                                     .hint_text("Search all channels and programs")
                                     .desired_width(f32::INFINITY)
-                                    .margin(vec2(9., 7.)),
+                                    .margin(style::FIELD_MARGIN),
                             );
                             if field.changed() {
                                 tools.results = source_search(&self.channels, &tools.search);
@@ -358,28 +357,36 @@ impl App {
                                     if field.changed() {
                                         list = list.vertical_scroll_offset(0.);
                                     }
-                                    list.show_rows(ui, 29., tools.results.len(), |ui, range| {
-                                        for n in range {
-                                            let idx = tools.results[n];
-                                            if let Some(c) = self.channels.get(idx) {
-                                                let label = if c.now.is_empty() {
-                                                    c.name.clone()
-                                                } else {
-                                                    format!("{}  ·  {}", c.name, c.now)
-                                                };
-                                                if ui
-                                                    .add_sized(
-                                                        [ui.available_width(), 29.],
-                                                        Button::new(&label).truncate(),
-                                                    )
-                                                    .on_hover_text(&label)
-                                                    .clicked()
-                                                {
-                                                    chosen = Some(idx);
+                                    list.show_rows(
+                                        ui,
+                                        ui.spacing().interact_size.y,
+                                        tools.results.len(),
+                                        |ui, range| {
+                                            for n in range {
+                                                let idx = tools.results[n];
+                                                if let Some(c) = self.channels.get(idx) {
+                                                    let label = if c.now.is_empty() {
+                                                        c.name.clone()
+                                                    } else {
+                                                        format!("{}  ·  {}", c.name, c.now)
+                                                    };
+                                                    if ui
+                                                        .add_sized(
+                                                            [
+                                                                ui.available_width(),
+                                                                ui.spacing().interact_size.y,
+                                                            ],
+                                                            Button::new(&label).truncate(),
+                                                        )
+                                                        .on_hover_text(&label)
+                                                        .clicked()
+                                                    {
+                                                        chosen = Some(idx);
+                                                    }
                                                 }
                                             }
-                                        }
-                                    });
+                                        },
+                                    );
                                 }
                             }
                             if let Some(i) = chosen {

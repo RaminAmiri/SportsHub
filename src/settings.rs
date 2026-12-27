@@ -20,6 +20,7 @@ const SECTIONS: [(Section, &str, u32); 6] = [
 
 impl App {
     pub(super) fn settings(&mut self, ui: &mut Ui) {
+        style::form_spacing(ui);
         let before = self.section;
         let wide = ui.available_width() >= 730. && ui.available_height() > 360.;
         let title = |s| SECTIONS.iter().find(|r| r.0 == s).unwrap().1;
@@ -111,7 +112,6 @@ impl App {
     }
 
     fn settings_body(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing.y = 9.;
         if self.section == Section::Sports {
             self.sport_settings(ui);
             return;
@@ -142,7 +142,14 @@ impl App {
                         self.status.clone()
                     };
                     setting_row(ui, "Scores & TV guide", &status, |ui| {
-                        if ui.add_enabled(!busy, Button::new("Refresh")).clicked() {
+                        if ui
+                            .add_enabled(
+                                !busy,
+                                Button::new("Refresh")
+                                    .min_size(vec2(116., ui.spacing().interact_size.y)),
+                            )
+                            .clicked()
+                        {
                             self.selection.dirty = false;
                             self.refresh();
                             self.sources();
@@ -154,7 +161,13 @@ impl App {
                     divider(ui);
                     let usage = format!("{:.1} MB at last scan", self.cache_size as f64 / 1048576.);
                     setting_row(ui, "Sports cache", &usage, |ui| {
-                        if ui.button("Clear cache").clicked() {
+                        if ui
+                            .add_sized(
+                                [116., ui.spacing().interact_size.y],
+                                Button::new("Clear cache"),
+                            )
+                            .clicked()
+                        {
                             let tx = self.tx.clone();
                             self.logos.clear();
                             thread::spawn(move || {
@@ -184,9 +197,9 @@ impl App {
                     divider(ui);
                     ui.strong("Live buffer");
                     let before = self.buffer_seconds;
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label("Target duration");
+                    field_row(ui, "Target duration", |ui| {
                         ComboBox::from_id_salt("buffer-duration")
+                            .width(FIELD_WIDTH)
                             .selected_text(format!("{} seconds", self.buffer_seconds))
                             .show_ui(ui, |ui| {
                                 for n in [5, 10, 15, 20, 30, 45, 60, 90, 120] {
@@ -219,10 +232,22 @@ impl App {
                             (end - now).max(0.)
                         ));
                         ui.horizontal_wrapped(|ui| {
-                            if ui.button("−10 s").clicked() {
+                            if ui
+                                .add_sized(
+                                    [76., ui.spacing().interact_size.y],
+                                    Button::new("−10 s"),
+                                )
+                                .clicked()
+                            {
                                 p.seek((now - 10.).max(start));
                             }
-                            if ui.button("+10 s").clicked() {
+                            if ui
+                                .add_sized(
+                                    [76., ui.spacing().interact_size.y],
+                                    Button::new("+10 s"),
+                                )
+                                .clicked()
+                            {
                                 p.seek((now + 10.).min(end));
                             }
                             if ui.button("Go live").clicked() {
@@ -284,6 +309,40 @@ impl App {
             });
     }
 }
+const FIELD_WIDTH: f32 = 152.;
+fn pair(ui: &mut Ui, value: &mut bool, labels: [&str; 2], width: f32, first: bool) {
+    for option in [first, !first] {
+        let label = labels[usize::from(option)];
+        if ui
+            .add_sized(
+                [width, ui.spacing().interact_size.y],
+                SelectableLabel::new(*value == option, label),
+            )
+            .clicked()
+        {
+            *value = option;
+        }
+    }
+}
+fn field_row(ui: &mut Ui, title: &str, controls: impl FnOnce(&mut Ui)) {
+    let height = ui.spacing().interact_size.y;
+    if ui.available_width() < 306. {
+        ui.label(title);
+        ui.horizontal(controls);
+    } else {
+        ui.horizontal(|ui| {
+            ui.allocate_ui_with_layout(
+                vec2(128., height),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.set_min_width(128.);
+                    ui.label(title);
+                },
+            );
+            controls(ui);
+        });
+    }
+}
 fn divider(ui: &mut Ui) {
     ui.add_space(9.);
     ui.separator();
@@ -292,7 +351,7 @@ fn divider(ui: &mut Ui) {
 
 fn setting_row(ui: &mut Ui, title: &str, detail: &str, control: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        let width = ui.available_width() - 122.;
+        let width = ui.available_width() - 136.;
         ui.vertical(|ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 4.;
@@ -312,7 +371,7 @@ fn input(ui: &mut Ui, label: &str, value: &mut String, hint: &str, secret: bool)
             .hint_text(hint)
             .password(secret)
             .desired_width(f32::INFINITY)
-            .margin(vec2(10., 8.)),
+            .margin(style::FIELD_MARGIN),
     );
 }
 const SYNC: &[(u64, &str)] = &[
@@ -327,8 +386,6 @@ const SYNC: &[(u64, &str)] = &[
 ];
 impl App {
     fn iptv_settings(&mut self, ui: &mut Ui) {
-        ui.set_max_width(ui.available_width().min(740.));
-        ui.spacing_mut().item_spacing.y = 7.;
         let accent = self.accent();
         if self.source.configured() {
             ui.horizontal_wrapped(|ui| {
@@ -351,8 +408,13 @@ impl App {
         ui.add_enabled_ui(!self.loading, |ui| {
             let draft = &mut self.draft;
             ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut draft.xtream, true, "Xtream Codes");
-                ui.selectable_value(&mut draft.xtream, false, "M3U playlist");
+                pair(
+                    ui,
+                    &mut draft.xtream,
+                    ["M3U playlist", "Xtream Codes"],
+                    132.,
+                    true,
+                );
             });
             if draft.xtream {
                 input(
@@ -389,10 +451,14 @@ impl App {
                         );
                     });
                 }
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("Stream format");
-                    ui.selectable_value(&mut draft.hls, false, "MPEG-TS");
-                    ui.selectable_value(&mut draft.hls, true, "HLS");
+                field_row(ui, "Stream format", |ui| {
+                    pair(
+                        ui,
+                        &mut draft.hls,
+                        ["MPEG-TS", "HLS"],
+                        (FIELD_WIDTH - ui.spacing().item_spacing.x) / 2.,
+                        false,
+                    );
                 });
             } else {
                 input(
@@ -407,9 +473,14 @@ impl App {
             divider(ui);
             let auto = draft.xtream;
             let rows = &mut self.guide_rows[usize::from(auto)];
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Program guides").strong().size(16.));
-                if ui.button("+ Add EPG").clicked() {
+            field_row(ui, "Program guides", |ui| {
+                if ui
+                    .add_sized(
+                        [FIELD_WIDTH, ui.spacing().interact_size.y],
+                        Button::new("+ Add EPG"),
+                    )
+                    .clicked()
+                {
                     rows.push(String::new());
                 }
             });
@@ -426,15 +497,27 @@ impl App {
             for (i, row) in rows.iter_mut().enumerate() {
                 ui.push_id(("guide", auto, i), |ui| {
                     ui.horizontal(|ui| {
-                        ui.weak(format!("{:02}", i + 1));
+                        ui.add_sized(
+                            [26., ui.spacing().interact_size.y],
+                            Label::new(RichText::new(format!("{:02}", i + 1)).weak()),
+                        );
                         ui.add(
                             TextEdit::singleline(row)
                                 .password(!self.reveal)
-                                .desired_width((ui.available_width() - 100.).max(70.))
-                                .margin(vec2(9., 7.))
+                                .desired_width(
+                                    (ui.available_width()
+                                        - ui.spacing().item_spacing.x
+                                        - 86.
+                                        - 2. * style::FIELD_MARGIN.x)
+                                        .max(60.),
+                                )
+                                .margin(style::FIELD_MARGIN)
                                 .hint_text("XMLTV URL or file path"),
                         );
-                        if ui.button("Remove").clicked() {
+                        if ui
+                            .add_sized([86., ui.spacing().interact_size.y], Button::new("Remove"))
+                            .clicked()
+                        {
                             remove = Some(i);
                         }
                     });
@@ -446,10 +529,9 @@ impl App {
         });
         ui.add_space(6.);
         let before = self.refresh_minutes;
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Automatic refresh");
+        field_row(ui, "Automatic refresh", |ui| {
             ComboBox::from_id_salt("sync-interval")
-                .width(145.)
+                .width(FIELD_WIDTH)
                 .selected_text(SYNC.iter().find(|x| x.0 == before).unwrap().1)
                 .show_ui(ui, |ui| {
                     for &(value, label) in SYNC {
@@ -468,6 +550,7 @@ impl App {
                 .add_enabled(
                     !self.loading,
                     Button::new(RichText::new("Connect & save").strong().color(self.base()))
+                        .min_size(vec2(132., ui.spacing().interact_size.y))
                         .fill(accent)
                         .corner_radius(7),
                 )
@@ -488,7 +571,11 @@ impl App {
             }
             if self.source.configured()
                 && ui
-                    .add_enabled(!self.loading, Button::new("Refresh now"))
+                    .add_enabled(
+                        !self.loading,
+                        Button::new("Refresh now")
+                            .min_size(vec2(132., ui.spacing().interact_size.y)),
+                    )
                     .clicked()
             {
                 self.sources();
@@ -501,4 +588,43 @@ impl App {
             ui.label(&self.feedback);
         }
     }
+}
+
+#[test]
+fn shared_field_geometry() {
+    let ctx = Context::default();
+    let _ = ctx.run(Default::default(), |ctx| {
+        CentralPanel::default().show(ctx, |ui| {
+            style::form_spacing(ui);
+            let mut rects = Vec::new();
+            for (name, text) in [
+                ("Target duration", "20 seconds"),
+                ("Automatic refresh", "24 hours"),
+            ] {
+                field_row(ui, name, |ui| {
+                    rects.push(
+                        ComboBox::from_id_salt(name)
+                            .width(FIELD_WIDTH)
+                            .selected_text(text)
+                            .show_ui(ui, |_| {})
+                            .response
+                            .rect,
+                    );
+                });
+            }
+            field_row(ui, "Program guides", |ui| {
+                rects.push(
+                    ui.add_sized(
+                        [FIELD_WIDTH, ui.spacing().interact_size.y],
+                        Button::new("+ Add EPG"),
+                    )
+                    .rect,
+                );
+            });
+            for rect in &rects[1..] {
+                assert!((rect.left() - rects[0].left()).abs() < 1.);
+                assert!((rect.size() - rects[0].size()).length() < 1.);
+            }
+        });
+    });
 }

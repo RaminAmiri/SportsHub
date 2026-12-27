@@ -104,7 +104,7 @@ impl Selection {
                 TextEdit::singleline(&mut self.query)
                     .hint_text("Search sports, leagues or countries")
                     .desired_width(255.)
-                    .margin(vec2(10., 7.)),
+                    .margin(style::FIELD_MARGIN),
             );
             ui.checkbox(&mut self.selected_only, "Selected only");
             if ui.button("Restore defaults").clicked() {
@@ -324,10 +324,10 @@ impl Selection {
         }
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("Football · {}", rows.len()));
-            if ui.small_button("Select shown").clicked() {
+            if ui.button("Select shown").clicked() {
                 self.enabled.extend(rows.iter().map(|r| r.0));
             }
-            if ui.small_button("Clear shown").clicked() {
+            if ui.button("Clear shown").clicked() {
                 for r in &rows {
                     self.enabled.remove(&r.0);
                 }

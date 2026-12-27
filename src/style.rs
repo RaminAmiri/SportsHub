@@ -113,7 +113,10 @@ impl App {
     pub fn themes(&mut self, ui: &mut Ui) {
         ui.strong("Colour theme");
         ui.add_space(3.);
-        let width = ((ui.available_width() - 36.) / 5.).clamp(123., 202.);
+        let gap = ui.spacing().item_spacing.x;
+        let available = ui.available_width();
+        let cols = ((available + gap) / (123. + gap)).floor().clamp(1., 5.);
+        let width = ((available - (cols - 1.) * gap) / cols).floor();
         ui.horizontal_wrapped(|ui| {
             for (i, (name, palette)) in PALETTES.iter().enumerate() {
                 let (r, response) = ui.allocate_exact_size(vec2(width, 83.), Sense::click());
@@ -212,4 +215,14 @@ mod tests {
         assert_eq!(a.width, 256);
         assert_eq!(a.rgba.len(), 256 * 256 * 4);
     }
+}
+
+// Reserve the full button height before horizontal layouts place their first label.
+pub const FIELD_MARGIN: Vec2 = vec2(10., 7.);
+pub fn form_spacing(ui: &mut Ui) {
+    let height = ui.text_style_height(&TextStyle::Button) + 2. * FIELD_MARGIN.y;
+    let spacing = ui.spacing_mut();
+    spacing.interact_size.y = height;
+    spacing.button_padding = FIELD_MARGIN;
+    spacing.item_spacing = vec2(10., 8.);
 }

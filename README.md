@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.24.0
+
+Settings now uses shared control heights and label columns. Buffer duration, program guide actions and automatic refresh align across pages. Related buttons and theme cards share consistent widths. Narrow layouts wrap controls when space is limited.
+
 ## Version 0.23.0
 
 IPTV & guide lets you set the refresh interval or disable scheduled refreshes. SportsHub still checks the provider at startup. Use Add EPG for each XMLTV URL or file and Connect & save to apply changes. With Xtream, leave the list blank for the automatic provider guide. Custom guides replace that guide. Earlier sources take priority where program times overlap.

@@ -357,6 +357,9 @@ impl App {
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--settings") {
             app.page = Page::Settings;
+            if std::env::args().any(|a| a == "--appearance-test") {
+                app.section = Section::Appearance;
+            }
             if std::env::args().any(|a| a == "--playback-test") {
                 app.section = Section::Playback;
             }
@@ -1002,12 +1005,18 @@ impl App {
     }
     fn filters(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            if ui.button("‹").clicked() {
+            if ui
+                .add_sized(Vec2::splat(ui.spacing().interact_size.y), Button::new("‹"))
+                .clicked()
+            {
                 self.date -= Days::days(1);
                 self.refresh()
             }
             ui.strong(self.date.format("%a, %d %b").to_string());
-            if ui.button("›").clicked() {
+            if ui
+                .add_sized(Vec2::splat(ui.spacing().interact_size.y), Button::new("›"))
+                .clicked()
+            {
                 self.date += Days::days(1);
                 self.refresh()
             }
@@ -1051,6 +1060,7 @@ impl App {
             });
     }
     fn home(&mut self, ui: &mut Ui) {
+        style::form_spacing(ui);
         self.filters(ui);
         if self.selection.enabled.is_empty() {
             ui.label("No sports selected.");
@@ -1193,6 +1203,7 @@ impl App {
         }
         ui.add(
             TextEdit::singleline(&mut self.search)
+                .margin(style::FIELD_MARGIN)
                 .hint_text("Search channels and programs")
                 .desired_width(f32::INFINITY),
         );
@@ -1502,6 +1513,7 @@ impl eframe::App for App {
             let standings = self.show_table;
             let mut close = false;
             let modal = Modal::new(Id::new("match-tools")).show(ctx, |ui| {
+                style::form_spacing(ui);
                 ui.set_width((ctx.screen_rect().width() - 56.).min(840.));
                 ui.set_max_height((ctx.screen_rect().height() - 70.).max(120.));
                 ui.horizontal(|ui| {
