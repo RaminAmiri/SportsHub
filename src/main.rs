@@ -54,6 +54,14 @@ fn standings_cols(l: usize) -> &'static [(&'static str, &'static str)] {
         ],
     }
 }
+fn league_art(tx: &Sender<Msg>, l: usize, v: &Value) {
+    if let Some(url) = list(&v["leagues"][0]["logos"])
+        .filter_map(|a| a["href"].as_str())
+        .find(|u| u.starts_with("https://a.espncdn.com/"))
+    {
+        let _ = tx.send(Msg::LeagueArt(l, url.into()));
+    }
+}
 fn today() -> NaiveDate {
     Local::now().date_naive()
 }
@@ -80,6 +88,7 @@ fn cache(url: &str) -> PathBuf {
     dir().join(format!("{:x}.cache", h.finish()))
 }
 enum Msg {
+    LeagueArt(usize, String),
     Photo(String, front::Photo),
     Cached(Source, Vec<Channel>),
     Upgrade(String),
@@ -163,24 +172,42 @@ impl App {
     fn new(cc: &eframe::CreationContext) -> Self {
         let ctx = &cc.egui_ctx;
         let mut fonts = FontDefinitions::default();
-        let display = FontFamily::Name("Display".into());
-        let mut family = fonts.families[&FontFamily::Proportional].clone();
-        if let Some(bytes) = std::env::var_os("WINDIR")
-            .and_then(|root| fs::read(PathBuf::from(root).join("Fonts/impact.ttf")).ok())
-        {
-            fonts
-                .font_data
-                .insert("impact".into(), FontData::from_owned(bytes).into());
-            family.insert(0, "impact".into());
+        for (family, name) in [
+            ("Body", "segoeui.ttf"),
+            ("Display", "segoeuib.ttf"),
+            ("Icons", "segmdl2.ttf"),
+        ] {
+            let mut faces = fonts.families[&FontFamily::Proportional].clone();
+            if let Some(bytes) = std::env::var_os("WINDIR")
+                .and_then(|root| fs::read(PathBuf::from(root).join("Fonts").join(name)).ok())
+            {
+                fonts
+                    .font_data
+                    .insert(name.into(), FontData::from_owned(bytes).into());
+                faces.insert(0, name.into());
+            }
+            fonts.families.insert(
+                if family == "Body" {
+                    FontFamily::Proportional
+                } else {
+                    FontFamily::Name(family.into())
+                },
+                faces,
+            );
         }
-        fonts.families.insert(display, family);
         ctx.set_fonts(fonts);
         egui_extras::install_image_loaders(ctx);
         ctx.style_mut(|s| {
-            s.spacing.button_padding = vec2(13., 8.);
-            s.spacing.item_spacing = vec2(9., 9.);
+            s.spacing.button_padding = vec2(11., 6.);
+            s.spacing.item_spacing = vec2(8., 7.);
             s.text_styles
-                .insert(TextStyle::Button, FontId::proportional(15.));
+                .insert(TextStyle::Button, FontId::proportional(14.));
+            s.text_styles
+                .insert(TextStyle::Body, FontId::proportional(14.));
+            s.text_styles.insert(
+                TextStyle::Heading,
+                FontId::new(22., FontFamily::Name("Display".into())),
+            );
         });
         let _ = fs::create_dir_all(dir());
         let p = storage::preferences(&dir());
@@ -393,6 +420,7 @@ impl App {
                     {
                         recent.insert(url.clone());
                     }
+                    league_art(&tx, *l, &v);
                     cached.extend(parse(&v, *l));
                 }
             }
@@ -419,6 +447,7 @@ impl App {
                                 return false;
                             }
                             let _ = storage::atomic(&cache(&url), v.to_string().as_bytes());
+                            league_art(&tx, l, &v);
                             tx.send(Msg::Scores(n, parse(&v, l))).is_ok()
                         })
                     })
@@ -523,6 +552,9 @@ impl App {
         self.monitor(ctx);
         while let Ok(m) = self.rx.try_recv() {
             match m {
+                Msg::LeagueArt(l, url) => {
+                    self.front.leagues.insert(l, url);
+                }
                 Msg::Photo(id, photo) => self.accept_photo(id, photo, ctx),
                 Msg::Profile(id, info, games) => {
                     if let Some(p) = self
@@ -811,7 +843,7 @@ impl App {
         for (side, team) in [(-1., &g.a), (1., &g.b)] {
             if let Some(bytes) = self.logos.get(&team.logo).filter(|b| !b.is_empty()) {
                 let image = Image::from_bytes(format!("bytes://{}.png", team.logo), bytes.clone())
-                    .tint(Color32::from_white_alpha(if detail { 5 } else { 3 }));
+                    .tint(Color32::from_white_alpha(if detail { 2 } else { 1 }));
                 let mut art = ui.new_child(UiBuilder::new().max_rect(boxr));
                 art.set_clip_rect(ui.clip_rect().intersect(boxr.shrink(5.)));
                 image.paint_at(
@@ -1222,7 +1254,7 @@ impl App {
     }
     fn settings(&mut self, ui: &mut Ui) {
         ScrollArea::vertical().show(ui,|ui|{
-            self.themes(ui);
+            ui.heading("Settings");ui.add_space(14.);self.themes(ui);
             ui.add_space(8.);
             ui.horizontal_wrapped(|ui|{
                 ui.heading("IPTV connection");
@@ -1233,7 +1265,7 @@ impl App {
             ui.label("Choose a source for live channels and the TV guide.");
             ui.add_space(6.);
             glass::glass().fill(self.paper().gamma_multiply(0.87)).inner_margin(if ui.available_width()<500.{12}else{22}).show(ui,|ui|{
-                ui.set_width(ui.available_width().min(780.));
+                ui.set_width(ui.available_width().min(850.));
                 ui.add_enabled_ui(!self.loading,|ui|{
                     ui.horizontal_wrapped(|ui|{
                         ui.selectable_value(&mut self.draft.xtream,true,"Xtream Codes");
@@ -1267,7 +1299,7 @@ impl App {
                     }
                     ui.checkbox(&mut self.reveal,"Show password and private URLs");
                     ui.small("Saved sources are protected by your Windows account. Only one source is active at a time.");
-                    if ui.add(Button::new(RichText::new("Connect & save").strong().color(self.paper())).fill(self.ink()).corner_radius(16)).clicked(){
+                    if ui.add(Button::new(RichText::new("Connect & save").strong().color(self.paper())).fill(self.accent()).corner_radius(7)).clicked(){
                         self.reveal=false;self.connect(self.draft.clone());
                     }
                 });
@@ -1305,6 +1337,14 @@ impl eframe::App for App {
         self.configure(ctx);
         style::resize(ctx);
         self.poll(ctx);
+        #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--preferences-test") {
+            self.page = Page::Settings
+        }
+        #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--dock-test") {
+            self.live.collapsed = true;
+        }
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--watch-test") {
             self.page = Page::Watch
@@ -1375,11 +1415,7 @@ impl eframe::App for App {
                 Color32::BLACK,
             );
         } else {
-            if self.page == Page::Home {
-                front::surface(ctx);
-            } else {
-                self.canvas(ctx);
-            }
+            self.canvas(ctx);
         }
         if !cinema {
             self.window_strip(ctx);
@@ -1419,6 +1455,9 @@ impl eframe::App for App {
             self.island(ctx);
         }
         self.advanced(ctx);
+        if !cinema {
+            self.rails(ctx)
+        }
         CentralPanel::default()
             .frame(
                 Frame::NONE
@@ -1432,7 +1471,7 @@ impl eframe::App for App {
                     } else if ctx.screen_rect().width() < 620. {
                         10
                     } else {
-                        24
+                        14
                     }),
             )
             .show(ctx, |ui| {
@@ -1441,7 +1480,9 @@ impl eframe::App for App {
                     self.overlay(ui);
                     return;
                 }
-                self.navigation(ui);
+                if ui.ctx().screen_rect().width() < 640. {
+                    self.mobile_nav(ui);
+                }
                 let t = ctx.animate_value_with_time(
                     Id::new("switch-page"),
                     self.page as u8 as f32,
@@ -1511,23 +1552,20 @@ impl eframe::App for App {
                             });
                             if self.tab == sports::Tab::Overview {
                                 self.poster(ui, &g, w, 265., true);
-                                glass::glass().fill(self.ink().gamma_multiply(0.07)).show(
-                                    ui,
-                                    |ui| {
-                                        ui.set_width(w - 26.);
-                                        ui.horizontal_wrapped(|ui| {
-                                            if !menu
-                                                && g.action(false) != 0
-                                                && ui.button("▶  Watch").clicked()
-                                            {
-                                                self.open(&g, false);
-                                            }
-                                            if !menu && ui.button("Channels").clicked() {
-                                                self.dialog = Some((g.clone(), true))
-                                            }
-                                        });
-                                    },
-                                );
+                                glass::glass().fill(self.base()).show(ui, |ui| {
+                                    ui.set_width(w - 26.);
+                                    ui.horizontal_wrapped(|ui| {
+                                        if !menu
+                                            && g.action(false) != 0
+                                            && ui.button("▶  Watch").clicked()
+                                        {
+                                            self.open(&g, false);
+                                        }
+                                        if !menu && ui.button("Channels").clicked() {
+                                            self.dialog = Some((g.clone(), true))
+                                        }
+                                    });
+                                });
                             } else {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.colored_label(self.accent(), g.title());

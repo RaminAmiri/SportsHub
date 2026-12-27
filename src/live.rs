@@ -211,14 +211,19 @@ impl App {
                             self.live.tools.pip = false;
                         }
                         if ui
-                            .button(if self.paused { "Play" } else { "Pause" })
+                            .button(front::symbol(if self.paused { 0xe768 } else { 0xe769 }))
+                            .on_hover_text(if self.paused { "Play" } else { "Pause" })
                             .clicked()
                         {
                             if let Some(p) = &self.player {
                                 p.send(&["cycle", "pause"]);
                             }
                         }
-                        if ui.button("Stop").clicked() {
+                        if ui
+                            .button(front::symbol(0xe71a))
+                            .on_hover_text("Stop")
+                            .clicked()
+                        {
                             self.stop_video();
                         }
                         ui.add(Label::new(&self.playing).truncate());
@@ -226,18 +231,20 @@ impl App {
                     return;
                 }
                 let compact = self.live.collapsed;
-                let w = ui.available_width().min(if compact { 920. } else { 1080. });
+                let w = ui
+                    .available_width()
+                    .min(if compact { 1500. } else { 1080. });
                 ui.horizontal(|ui| {
                     ui.add_space(((ui.available_width() - w) / 2.).max(0.));
                     Frame::NONE
-                        .fill(Color32::from_rgba_unmultiplied(33, 55, 73, 182))
-                        .stroke(Stroke::new(1_f32, Color32::from_white_alpha(50)))
-                        .corner_radius(26)
+                        .fill(self.paper())
+                        .stroke(Stroke::new(1_f32, Color32::from_white_alpha(3)))
+                        .corner_radius(12)
                         .inner_margin(10)
                         .show(ui, |ui| {
                             ui.visuals_mut().override_text_color = Some(Color32::WHITE);
                             ui.visuals_mut().widgets.inactive.weak_bg_fill =
-                                Color32::from_white_alpha(18);
+                                Color32::from_white_alpha(3);
                             ui.visuals_mut().widgets.hovered.weak_bg_fill =
                                 Color32::from_white_alpha(40);
                             ui.set_width((w - 30.).max(100.));
@@ -250,7 +257,8 @@ impl App {
                                 }
 
                                 if ui
-                                    .button(if compact { "Expand" } else { "Browse" })
+                                    .button(front::symbol(if compact { 0xe740 } else { 0xe73f }))
+                                    .on_hover_text(if compact { "Expand" } else { "Browse" })
                                     .clicked()
                                 {
                                     if self.live.fullscreen {
@@ -262,8 +270,10 @@ impl App {
                                 }
                                 ui.add_sized(
                                     [w * 0.23, 30.],
-                                    Label::new(RichText::new(&self.playing).strong().color(M))
-                                        .truncate(),
+                                    Label::new(
+                                        RichText::new(&self.playing).strong().color(self.accent()),
+                                    )
+                                    .truncate(),
                                 )
                                 .on_hover_text(&self.playing);
                                 if self.live.exhausted {
@@ -273,28 +283,51 @@ impl App {
                                     }
                                 } else if let Some(p) = &self.player {
                                     if ui
-                                        .button(if self.paused { "Play" } else { "Pause" })
+                                        .button(front::symbol(if self.paused {
+                                            0xe768
+                                        } else {
+                                            0xe769
+                                        }))
+                                        .on_hover_text(if self.paused { "Play" } else { "Pause" })
                                         .clicked()
                                     {
                                         p.send(&["cycle", "pause"]);
                                     }
-                                    if ui
-                                        .button(
-                                            if self
-                                                .active_player()
-                                                .is_some_and(|p| p.flag("mute") == Some(true))
-                                            {
-                                                "Unmute"
+                                    if let Some(sound) = self.active_player() {
+                                        let muted = sound.flag("mute") == Some(true);
+                                        if ui
+                                            .button(front::symbol(if muted {
+                                                0xe74f
                                             } else {
-                                                "Mute"
-                                            },
-                                        )
-                                        .clicked()
-                                    {
-                                        if let Some(sound) = self.active_player() {
+                                                0xe767
+                                            }))
+                                            .on_hover_text(if muted { "Unmute" } else { "Mute" })
+                                            .clicked()
+                                        {
                                             sound.send(&["cycle", "mute"]);
                                         }
+                                        if w > 760. {
+                                            let mut volume =
+                                                sound.number("volume").unwrap_or(100.) as f32;
+                                            ui.spacing_mut().slider_width = 90.;
+                                            if ui
+                                                .add(
+                                                    Slider::new(&mut volume, 0.0..=100.)
+                                                        .show_value(false),
+                                                )
+                                                .changed()
+                                            {
+                                                sound.send(&[
+                                                    "set",
+                                                    "volume",
+                                                    &volume.round().to_string(),
+                                                ]);
+                                            }
+                                        }
                                     }
+                                }
+                                if w > 850. {
+                                    ui.add_space((w * 0.77 - 610.).max(0.));
                                 }
                                 let mut choice = self.live.index;
                                 let tier = variant(&self.playing).1;
@@ -326,16 +359,24 @@ impl App {
                                     ));
                                 }
                                 if ui
-                                    .button("PiP")
+                                    .button(front::symbol(0xe8a7))
                                     .on_hover_text("Picture in picture (P)")
                                     .clicked()
                                 {
                                     self.toggle_pip(ctx);
                                 }
-                                if ui.button("Controls").clicked() {
+                                if ui
+                                    .button(front::symbol(0xe9e9))
+                                    .on_hover_text("Controls")
+                                    .clicked()
+                                {
                                     self.live.tools.controls = !self.live.tools.controls;
                                 }
-                                if ui.button("Stop").clicked() {
+                                if ui
+                                    .button(front::symbol(0xe71a))
+                                    .on_hover_text("Stop")
+                                    .clicked()
+                                {
                                     if self.live.fullscreen {
                                         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
                                     }

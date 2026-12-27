@@ -3,9 +3,9 @@ use super::*;
 pub(super) fn glass() -> Frame {
     Frame::NONE
         .inner_margin(12)
-        .corner_radius(22)
-        .fill(Color32::from_rgba_unmultiplied(31, 49, 68, 140))
-        .stroke(Stroke::new(1_f32, Color32::from_white_alpha(36)))
+        .corner_radius(12)
+        .fill(Color32::from_white_alpha(8))
+        .stroke(Stroke::new(1_f32, Color32::from_white_alpha(17)))
 }
 
 fn ordered<'a>(games: &'a [Game], fav: &HashSet<String>, date: NaiveDate) -> Vec<&'a Game> {
@@ -108,14 +108,8 @@ impl App {
             }
             if wide {
                 ui.allocate_ui_with_layout(vec2(side, h), Layout::top_down(Align::Min), |ui| {
-                    let colors = self.colors();
-                    let (bg, fg, badge, accent) = match self.theme {
-                        0 => (colors[2], style::rgb(0x241708), colors[3], Color32::BLACK),
-                        1 => (colors[1], style::rgb(0x20220E), colors[0], colors[3]),
-                        2 => (colors[2], colors[3], colors[3], colors[0]),
-                        3 => (colors[2], Color32::WHITE, colors[3], Color32::WHITE),
-                        _ => (colors[2], Color32::WHITE, colors[3], Color32::BLACK),
-                    };
+                    let (bg, fg, badge, accent) =
+                        (self.paper(), self.ink(), self.accent(), Color32::BLACK);
                     glass().inner_margin(16).fill(bg).show(ui, |ui| {
                         ui.set_width(side - 34.);
                         ui.set_min_height(h - 34.);

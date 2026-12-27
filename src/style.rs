@@ -1,7 +1,7 @@
 use super::*;
 
 pub const PALETTES: [(&str, [u32; 4]); 5] = [
-    ("Sunrise", [0xF8F2E9, 0xFFCEB2, 0xFF914D, 0xF1F436]),
+    ("Rose", [0x100b0e, 0x21151b, 0x613749, 0xf497b5]),
     ("Olive", [0x41431B, 0xAEB784, 0xE3DBBB, 0xF8F3E1]),
     ("Espresso", [0x000000, 0x1F150C, 0x412D15, 0xE1DCC9]),
     ("Slate", [0x404258, 0x474E68, 0x50577A, 0x6B728E]),
@@ -40,54 +40,24 @@ fn mix(a: Color32, b: Color32, f: f32) -> Color32 {
     )
 }
 impl App {
-    pub fn colors(&self) -> [Color32; 4] {
-        PALETTES[self.theme].1.map(rgb)
-    }
     pub fn light(&self) -> bool {
-        self.page != Page::Home && self.theme < 2
+        false
     }
     pub fn ink(&self) -> Color32 {
-        if self.light() {
-            if self.theme == 1 {
-                rgb(0x41431B)
-            } else {
-                rgb(0x201D1C)
-            }
-        } else {
-            rgb(0xFAF9F7)
-        }
+        rgb(0xf8f5f6)
     }
     pub fn paper(&self) -> Color32 {
-        if self.page == Page::Home {
-            return rgb(0x161811);
-        }
-        match self.theme {
-            0 => rgb(0xFFF8F1),
-            1 => rgb(0xF8F3E1),
-            2 => rgb(0x1f150c),
-            3 => rgb(0x404258),
-            _ => rgb(0x101012),
-        }
+        rgb([0x1d1519, 0x222418, 0x211811, 0x222534, 0x101012][self.theme])
     }
     pub fn accent(&self) -> Color32 {
-        if self.page == Page::Home {
-            return rgb(0xC9EB11);
-        }
-        match self.theme {
-            0 => rgb(0xA23E10),
-            1 => rgb(0x41431B),
-            2 => rgb(0xE1DCC9),
-            3 => rgb(0xD6DEFF),
-            _ => rgb(0xFF876A),
-        }
+        rgb([0xf497b5, 0xc5d38d, 0xe8ba90, 0xb9c5ff, 0xff876a][self.theme])
+    }
+    pub fn base(&self) -> Color32 {
+        rgb([0x100b0e, 0x11130c, 0x100c09, 0x10121e, 0x000000][self.theme])
     }
     pub fn configure(&mut self, ctx: &Context) {
         let cinema = !self.playing.is_empty() && !self.live.collapsed;
-        let id = if cinema || self.page == Page::Home {
-            5
-        } else {
-            self.theme
-        };
+        let id = if cinema { 5 } else { self.theme };
         if self.active_theme == Some(id) {
             return;
         }
@@ -107,8 +77,8 @@ impl App {
         v.hyperlink_color = if cinema { M } else { self.accent() };
         v.selection.bg_fill = mix(panel, ink, 0.21);
         v.selection.stroke = Stroke::new(1_f32, ink);
-        v.window_corner_radius = CornerRadius::same(24);
-        v.window_stroke = Stroke::NONE;
+        v.window_corner_radius = CornerRadius::same(14);
+        v.window_stroke = Stroke::new(1f32, Color32::from_white_alpha(22));
         for (state, f) in [
             (&mut v.widgets.inactive, 0.07),
             (&mut v.widgets.hovered, 0.16),
@@ -119,18 +89,17 @@ impl App {
             state.bg_fill = state.weak_bg_fill;
             state.bg_stroke = Stroke::NONE;
             state.fg_stroke = Stroke::new(1.3_f32, ink);
-            state.corner_radius = CornerRadius::same(18);
+            state.corner_radius = CornerRadius::same(7);
         }
         ctx.set_visuals(v);
     }
     pub fn canvas(&self, ctx: &Context) {
-        let [a, b, c, d] = self.colors();
-        let (base, left, right) = match self.theme {
-            0 => (a, rgb(0xffe6bc), b),
-            1 => (d, c, b),
-            2 => (a, b, c),
-            3 => (a, b, c),
-            _ => (a, a, a),
+        let base = self.base();
+        let left = base;
+        let right = if self.theme == 4 {
+            base
+        } else {
+            mix(base, self.accent(), 0.048)
         };
         let p = ctx.layer_painter(LayerId::background());
         let r = ctx.screen_rect();

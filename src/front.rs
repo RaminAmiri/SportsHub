@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::Arc;
-const LIME: Color32 = Color32::from_rgb(201, 235, 17);
+
 const WHITE: Color32 = Color32::WHITE;
 const DARK: Color32 = Color32::from_rgb(14, 15, 12);
 #[derive(Clone, Default)]
@@ -188,6 +188,9 @@ fn load_photo(g: &Game) -> Photo {
 
 #[derive(Default)]
 pub struct Front {
+    pub leagues: HashMap<usize, String>,
+    slim: bool,
+    hide_scores: bool,
     current: String,
     since: f64,
     offset: f32,
@@ -275,40 +278,27 @@ fn choices(games: &[Game], fav: &HashSet<String>, now: i64) -> (Vec<usize>, Vec<
 fn text(p: &Painter, at: Pos2, align: Align2, s: &str, size: f32, color: Color32) {
     p.text(at, align, s, FontId::proportional(size), color);
 }
-fn pill(ui: &mut Ui, r: Rect, label: &str, highlight: bool, id: Id) -> bool {
-    let res = ui
-        .interact(r, id, Sense::click())
-        .on_hover_cursor(CursorIcon::PointingHand);
-    let p = ui.painter();
-    p.rect_filled(
-        r,
-        30,
-        if highlight {
-            if res.hovered() {
-                WHITE
-            } else {
-                LIME
-            }
-        } else {
-            Color32::from_white_alpha(if res.hovered() { 65 } else { 27 })
-        },
-    );
-    p.rect_stroke(
-        r,
-        30,
-        Stroke::new(1_f32, Color32::from_white_alpha(44)),
-        StrokeKind::Inside,
-    );
-    text(
-        p,
-        r.center(),
-        Align2::CENTER_CENTER,
-        label,
-        14.,
-        if highlight { DARK } else { WHITE },
-    );
-    res.clicked()
+pub(super) fn symbol(code: u32) -> RichText {
+    RichText::new(char::from_u32(code).unwrap().to_string())
+        .font(FontId::new(15., FontFamily::Name("Icons".into())))
 }
+fn icon(ui: &mut Ui, code: u32, tip: &str) -> bool {
+    ui.add_sized([26., 26.], Button::new(symbol(code)).frame(false))
+        .on_hover_text(tip)
+        .clicked()
+}
+fn bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("Display".into()))
+}
+const NAV: [(Page, &str, u32); 7] = [
+    (Page::Home, "Home", 0xe80f),
+    (Page::Watch, "Watch", 0xe768),
+    (Page::Guide, "Live TV", 0xe7f4),
+    (Page::Table, "Standings", 0xe9d9),
+    (Page::Teams, "My Teams", 0xe734),
+    (Page::Account, "Profile", 0xe77b),
+    (Page::Settings, "Settings", 0xe713),
+];
 impl App {
     pub fn accept_photo(&mut self, id: String, photo: Photo, ctx: &Context) {
         self.front.requested.remove(&id);
@@ -378,10 +368,10 @@ impl App {
             Image::from_bytes(format!("bytes://photo-{}.jpg", key_for(g)), bytes.clone())
                 .corner_radius(18)
                 .uv(Rect::from_min_max(pos2(x, y), pos2(1. - x, 1. - y)))
-                .tint(Color32::from_white_alpha(125))
+                .tint(Color32::from_white_alpha(145))
                 .paint_at(ui, r);
             ui.painter()
-                .rect_filled(r, 18, Color32::from_black_alpha(82));
+                .rect_filled(r, 18, Color32::from_black_alpha(122));
         }
         photo.faces.clone()
     }
@@ -392,12 +382,281 @@ impl App {
         self.tab = Default::default();
         self.dialog = Some((g.clone(), false));
     }
+
+    pub fn mobile_nav(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            ui.menu_button(symbol(0xe700), |ui| {
+                for (page, name, _) in NAV {
+                    if ui.selectable_label(page == self.page, name).clicked() {
+                        self.go(page);
+                        ui.close_menu()
+                    }
+                }
+            });
+            ui.strong(NAV.iter().find(|n| n.0 == self.page).unwrap().1);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if icon(ui, 0xe713, "Settings") {
+                    self.go(Page::Settings)
+                }
+                if icon(ui, 0xe768, "Watch") {
+                    self.go(Page::Watch)
+                }
+                if icon(ui, 0xe80f, "Home") {
+                    self.go(Page::Home)
+                }
+            });
+        });
+    }
+    pub fn rails(&mut self, ctx: &Context) {
+        let width = ctx.screen_rect().width();
+        if width < 640. {
+            return;
+        }
+        let slim = self.front.slim || width < 850.;
+        let side = if slim {
+            60.
+        } else {
+            (width * 0.158).clamp(177., 238.)
+        };
+        SidePanel::left("library")
+            .exact_width(side)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(Frame::NONE.inner_margin(10))
+            .show(ctx, |ui| {
+                ScrollArea::vertical().id_salt("navigation").show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.;
+                    for (i, (page, name, code)) in NAV.iter().copied().enumerate() {
+                        if i == 3 || i == 5 {
+                            ui.add_space(13.);
+                            if !slim {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(9.);
+                                    ui.weak(if i == 3 { "Library" } else { "Personal" });
+                                });
+                                ui.add_space(4.);
+                            }
+                        }
+                        let (r, hit) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), 35.), Sense::click());
+                        let on = self.page == page;
+                        let p = ui.painter();
+                        if on || hit.hovered() {
+                            p.rect_filled(
+                                r,
+                                7,
+                                if on {
+                                    self.accent().gamma_multiply(0.18)
+                                } else {
+                                    self.paper()
+                                },
+                            );
+                        }
+                        let color = if on {
+                            self.accent()
+                        } else if hit.hovered() {
+                            WHITE
+                        } else {
+                            Color32::from_gray(192)
+                        };
+                        p.text(
+                            r.left_center() + vec2(19., 0.),
+                            Align2::CENTER_CENTER,
+                            char::from_u32(code).unwrap(),
+                            FontId::new(15., FontFamily::Name("Icons".into())),
+                            color,
+                        );
+                        if !slim {
+                            text(
+                                p,
+                                r.left_center() + vec2(39., 0.),
+                                Align2::LEFT_CENTER,
+                                name,
+                                15.,
+                                color,
+                            );
+                        }
+                        if hit.on_hover_text(name).clicked() {
+                            self.go(page)
+                        }
+                    }
+                    if !slim {
+                        ui.add_space(20.);
+                        ui.horizontal(|ui| {
+                            ui.add_space(9.);
+                            ui.weak("Competitions");
+                        });
+                        ui.add_space(6.);
+                        let mut ids: Vec<usize> = (0..LEAGUES.len())
+                            .filter(|&l| self.games.iter().any(|g| g.l == l))
+                            .collect();
+                        ids.sort_by_key(|&l| !self.games.iter().any(|g| g.l == l && g.state == 1));
+                        for l in ids {
+                            let logo = self.front.leagues.get(&l).cloned();
+                            let (r, hit) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), 37.),
+                                Sense::click(),
+                            );
+                            if hit.hovered() || (self.page == Page::Watch && self.filter == Some(l))
+                            {
+                                ui.painter()
+                                    .rect_filled(r, 6, Color32::from_white_alpha(13));
+                            }
+                            let c = r.left_center() + vec2(19., 0.);
+                            ui.painter().rect_filled(
+                                Rect::from_center_size(c, Vec2::splat(25.)),
+                                5,
+                                self.paper(),
+                            );
+                            if let Some(url) = logo {
+                                self.artwork(ui, &url, Rect::from_center_size(c, Vec2::splat(21.)))
+                            } else {
+                                text(
+                                    ui.painter(),
+                                    c,
+                                    Align2::CENTER_CENTER,
+                                    &LEAGUES[l].0.chars().take(2).collect::<String>(),
+                                    11.,
+                                    self.accent(),
+                                )
+                            }
+                            text(
+                                ui.painter(),
+                                r.left_center() + vec2(39., 0.),
+                                Align2::LEFT_CENTER,
+                                LEAGUES[l].0,
+                                13.,
+                                Color32::from_gray(200),
+                            );
+                            if hit.clicked() {
+                                self.filter = Some(l);
+                                self.date = today();
+                                self.go(Page::Watch)
+                            }
+                        }
+                    }
+                });
+            });
+        if width >= 1010.
+            && !self.front.hide_scores
+            && !matches!(self.page, Page::Settings | Page::Account)
+        {
+            SidePanel::right("results")
+                .exact_width((width * 0.212).clamp(224., 345.))
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(Frame::NONE.inner_margin(Margin::symmetric(15, 10)))
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong("Scoreboard");
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if icon(ui, if self.hide { 0xed1a } else { 0xe7b3 }, "Toggle scores") {
+                                self.hide = !self.hide;
+                                self.save_config()
+                            }
+                        });
+                    });
+                    ui.add_space(9.);
+                    let (mini, _) = choices(&self.games, &self.fav, Local::now().timestamp());
+                    ScrollArea::vertical().id_salt("ticker").show(ui, |ui| {
+                        if mini.is_empty() {
+                            ui.weak("No upcoming games");
+                        }
+                        for i in mini {
+                            let g = self.games[i].clone();
+                            let (r, hit) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), 107.),
+                                Sense::click(),
+                            );
+                            let p = ui.painter().clone();
+                            if hit.hovered() {
+                                p.rect_filled(r, 9, Color32::from_white_alpha(12));
+                            }
+                            text(
+                                &p,
+                                r.min + vec2(9., 13.),
+                                Align2::LEFT_CENTER,
+                                LEAGUES[g.l].0,
+                                12.,
+                                Color32::from_gray(170),
+                            );
+                            let live = g.state == 1;
+                            text(
+                                &p,
+                                r.right_top() + vec2(-9., 13.),
+                                Align2::RIGHT_CENTER,
+                                if live { "Live" } else { "Upcoming" },
+                                12.,
+                                self.accent(),
+                            );
+                            for (j, t) in [&g.a, &g.b].iter().enumerate() {
+                                let pos = r.min + vec2(20., 41. + j as f32 * 30.);
+                                self.logo(ui, t, pos, 22.);
+                                let title =
+                                    if p.layout_no_wrap(
+                                        t.name.clone(),
+                                        FontId::proportional(14.),
+                                        WHITE,
+                                    )
+                                    .size()
+                                    .x > r.width() - 89.
+                                    {
+                                        &t.code
+                                    } else {
+                                        &t.name
+                                    };
+                                text(
+                                    &p,
+                                    pos + vec2(21., 0.),
+                                    Align2::LEFT_CENTER,
+                                    title,
+                                    14.,
+                                    WHITE,
+                                );
+                                if live && !self.hide {
+                                    p.text(
+                                        pos2(r.right() - 9., pos.y),
+                                        Align2::RIGHT_CENTER,
+                                        &t.score,
+                                        bold(15.),
+                                        WHITE,
+                                    );
+                                }
+                            }
+                            text(
+                                &p,
+                                r.left_bottom() + vec2(9., -12.),
+                                Align2::LEFT_CENTER,
+                                &if live {
+                                    if self.hide {
+                                        "In progress".into()
+                                    } else {
+                                        g.status.clone()
+                                    }
+                                } else {
+                                    g.start.format("%a, %b %d   ·   %H:%M").to_string()
+                                },
+                                12.,
+                                Color32::from_gray(163),
+                            );
+                            p.line_segment(
+                                [r.left_bottom(), r.right_bottom()],
+                                Stroke::new(1f32, self.paper()),
+                            );
+                            if hit.clicked() {
+                                self.details(&g)
+                            }
+                        }
+                    });
+                });
+        }
+    }
+
     pub fn front_page(&mut self, ui: &mut Ui) {
         let (mini, heroes) = choices(&self.games, &self.fav, Local::now().timestamp());
-        let width = ui.available_width();
         if heroes.is_empty() {
-            ui.add_space(62.);
             ui.vertical_centered(|ui| {
+                ui.add_space(90.);
                 if self.busy {
                     ui.spinner();
                 } else {
@@ -409,83 +668,7 @@ impl App {
             });
             return;
         }
-        let gap = 9.;
-        let w = ((width - 4. * gap) / 5.).max(171.);
-        ScrollArea::horizontal().id_salt("minis").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for i in mini {
-                    let g = self.games[i].clone();
-                    let (r, res) = ui.allocate_exact_size(vec2(w, 68.), Sense::click());
-                    let p = ui.painter().clone();
-                    p.rect_filled(
-                        r,
-                        34,
-                        if res.hovered() {
-                            style::rgb(0x292D19)
-                        } else {
-                            Color32::from_black_alpha(172)
-                        },
-                    );
-                    p.rect_stroke(
-                        r,
-                        34,
-                        Stroke::new(
-                            1_f32,
-                            if res.hovered() {
-                                LIME
-                            } else {
-                                Color32::from_white_alpha(32)
-                            },
-                        ),
-                        StrokeKind::Inside,
-                    );
-                    for (t, x) in [(&g.a, r.left() + 31.), (&g.b, r.right() - 31.)] {
-                        let at = pos2(x, r.center().y);
-                        p.circle_filled(at, 21., Color32::from_white_alpha(14));
-                        self.logo(ui, t, at, 30.);
-                    }
-                    text(
-                        &p,
-                        r.center() - vec2(0., 9.),
-                        Align2::CENTER_CENTER,
-                        &g.score(self.hide),
-                        if w < 193. { 16. } else { 20. },
-                        WHITE,
-                    );
-                    let status = if g.state == 1 {
-                        if self.hide {
-                            "LIVE".into()
-                        } else {
-                            format!("• {}", g.status)
-                        }
-                    } else {
-                        g.start.format("%a %d %b").to_string()
-                    };
-                    text(
-                        &p,
-                        r.center() + vec2(0., 13.),
-                        Align2::CENTER_CENTER,
-                        &status,
-                        11.,
-                        if g.state == 1 {
-                            style::rgb(0xFF745B)
-                        } else {
-                            Color32::LIGHT_GRAY
-                        },
-                    );
-                    if res
-                        .on_hover_text(g.title())
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        self.details(&g)
-                    }
-                }
-            });
-        });
-        ui.add_space(6.);
-        let height = ui.available_height().max(330.);
+        let height = (ui.available_height() * 0.47).clamp(252., 434.);
         ScrollArea::vertical().id_salt("feature").show(ui, |ui| {
             let (r, res) =
                 ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::drag());
@@ -497,7 +680,7 @@ impl App {
             if self.front.current != key_for(&self.games[heroes[index]]) {
                 self.front.since = now;
             }
-            if self.dialog.is_some() || res.dragged() {
+            if self.dialog.is_some() || ui.memory(|m| m.any_popup_open()) || res.dragged() {
                 self.front.since = now
             }
             let mut step = 0;
@@ -530,41 +713,40 @@ impl App {
             if self.front.offset > 0. {
                 ui.ctx().request_repaint()
             }
-            let mut clip = ui.new_child(UiBuilder::new().max_rect(r));
-            clip.set_clip_rect(ui.clip_rect().intersect(r));
-            let ui = &mut clip;
+
             let p = ui.painter().clone();
-            let small = r.width() < 675.;
+            let w = r.width();
+            let small = w < 515.;
             p.rect_filled(
                 r,
-                28,
-                Color32::from_rgb(g.b.color[0] / 2, g.b.color[1] / 2, g.b.color[2] / 2),
+                14,
+                Color32::from_rgb(g.a.color[0] / 2, g.a.color[1] / 2, g.a.color[2] / 2),
             );
-            if let Some((bytes, credit, aspect)) = self
+            if let Some((bytes, credit, ratio)) = self
                 .front
                 .photos
                 .get(&self.front.current)
                 .and_then(|p| p.pic.as_ref())
             {
-                let img = Image::from_bytes(
+                let rel = ratio / r.aspect_ratio();
+                let dx = (1. - 1. / rel).max(0.) / 2.;
+                let dy = (1. - rel).max(0.);
+                Image::from_bytes(
                     format!("bytes://photo-{}.jpg", self.front.current),
                     bytes.clone(),
                 )
-                .corner_radius(28);
-                let ratio = *aspect / (r.width() / r.height());
-                let dx = (1. - 1. / ratio).max(0.) * 0.5;
-                let dy = (1. - ratio).max(0.) * 0.35;
-                img.uv(Rect::from_min_max(
-                    pos2(dx, dy),
-                    pos2(1. - dx, 1. - dy * 1.85),
+                .corner_radius(14)
+                .uv(Rect::from_min_max(
+                    pos2(dx, dy * 0.32),
+                    pos2(1. - dx, 1. - dy * 0.68),
                 ))
                 .paint_at(ui, r);
                 text(
                     &p,
-                    r.right_top() + vec2(-22., 24.),
+                    r.right_top() + vec2(-14., 15.),
                     Align2::RIGHT_CENTER,
                     credit,
-                    11.,
+                    10.,
                     WHITE,
                 );
             } else {
@@ -575,278 +757,306 @@ impl App {
                     .map(|p| p.faces.clone())
                     .unwrap_or_default();
                 for (i, t) in [&g.a, &g.b].iter().enumerate() {
-                    let size = r.height().min(r.width() * 0.48) * 0.49;
-                    let center = pos2(
-                        r.left() + r.width() * (0.63 + i as f32 * 0.21),
-                        r.center().y,
-                    );
+                    let center = r.center() + vec2((i as f32 - 0.5) * w * 0.43, -32.);
+                    let size = (height * 0.52).min(w * 0.33);
                     if !self.portrait(ui, &faces[i], center, size) {
-                        self.logo(ui, t, center, size * 0.78)
+                        self.logo(ui, t, center, size * 0.8);
                     }
                 }
             }
             let mut shade = Mesh::default();
-            for i in 0..=75u32 {
-                let t = i as f32 / 75.;
-                let alpha = if small {
-                    135.
-                } else {
-                    38. + 188. * (1. - t).powf(1.5)
-                };
-                let x = r.left() + t * r.width();
-                let d = (28. - (x - r.left()).min(r.right() - x)).max(0.);
-                let inset = 28. - (784. - d * d).sqrt();
-                for y in [r.top() + inset, r.bottom() - inset] {
-                    shade.colored_vertex(pos2(x, y), Color32::from_black_alpha(alpha as u8));
+            for (j, (y, a)) in [(0.12, 0), (0.44, 16), (0.68, 190), (0.92, 250), (1., 255)]
+                .into_iter()
+                .enumerate()
+            {
+                for x in [r.left(), r.right()] {
+                    shade.colored_vertex(
+                        pos2(x, r.top() + y * height),
+                        self.base().gamma_multiply(a as f32 / 255.),
+                    );
                 }
-                if i > 0 {
-                    let n = i * 2;
+                if j > 0 {
+                    let n = j as u32 * 2;
                     shade.add_triangle(n - 2, n - 1, n);
-                    shade.add_triangle(n - 1, n, n + 1);
+                    shade.add_triangle(n, n - 1, n + 1);
                 }
             }
             p.add(Shape::mesh(shade));
-            let x = r.left()
-                + if small { 21. } else { r.width() * 0.046 }
-                + self.front.offset.powi(2) * 110.;
-            let y = r.top() + if small { 30. } else { r.height() * 0.13 };
-            let live = g.state == 1;
-            let badge = Rect::from_min_size(pos2(x, y), vec2(79., 29.));
-            p.rect_filled(badge, 16, LIME);
+            let size = if small {
+                61.
+            } else {
+                (w * 0.153).clamp(86., 131.)
+            };
+            let mid = r.left_bottom() + vec2(17. + size / 2., -size * 0.55 - 6.);
+            p.circle_filled(mid, size / 2., self.paper());
+            p.circle_stroke(
+                mid,
+                size / 2.,
+                Stroke::new(1f32, Color32::from_white_alpha(40)),
+            );
+            for (i, t) in [&g.a, &g.b].iter().enumerate() {
+                self.logo(
+                    ui,
+                    t,
+                    mid + vec2((i as f32 - 0.5) * size * 0.445, 0.),
+                    size * 0.42,
+                );
+            }
+            let x = r.left() + size + 31.;
+            let y = r.bottom() - 97.;
+            let full = g.title();
+            let title = if small {
+                format!("{} vs {}", g.a.code, g.b.code)
+            } else {
+                full
+            };
+            let mut title_size = (w * 0.041).clamp(20., 34.);
+            let tw = p
+                .layout_no_wrap(title.clone(), bold(title_size), WHITE)
+                .size()
+                .x;
+            title_size *= ((r.right() - x - 10.) / tw).min(1.);
+            p.text(
+                pos2(x, y),
+                Align2::LEFT_CENTER,
+                title,
+                bold(title_size),
+                WHITE,
+            );
+            let info = if g.state == 1 {
+                format!("{}   ·   Live   ·   {}", LEAGUES[g.l].0, g.score(self.hide))
+            } else {
+                format!(
+                    "{}   ·   {}",
+                    LEAGUES[g.l].0,
+                    g.start.format("%a, %b %d   ·   %H:%M")
+                )
+            };
             text(
                 &p,
-                badge.center(),
+                pos2(x, y + 29.),
+                Align2::LEFT_CENTER,
+                &info,
+                if small { 12. } else { 14. },
+                Color32::from_gray(212),
+            );
+            let button = Rect::from_min_size(pos2(x, r.bottom() - 46.), vec2(93., 33.));
+            let click = ui.interact(button, ui.id().with("watch"), Sense::click());
+            p.rect_filled(
+                button,
+                8,
+                if click.hovered() {
+                    WHITE
+                } else {
+                    self.accent()
+                },
+            );
+            let playable = g.action(false) != 0;
+            p.text(
+                button.center(),
                 Align2::CENTER_CENTER,
-                if live { "Live" } else { "Up next" },
-                13.,
+                if playable { "▶  Watch" } else { "Details" },
+                bold(14.),
                 DARK,
             );
-            text(
-                &p,
-                pos2(x + 93., y + 14.),
-                Align2::LEFT_CENTER,
-                LEAGUES[g.l].0,
-                14.,
-                WHITE,
-            );
-            let font = FontFamily::Name("Display".into());
-            let mut size = (r.height() * 0.136).min(r.width() * 0.085).clamp(30., 95.);
-            let names = [g.a.name.to_uppercase(), g.b.name.to_uppercase()];
-            let max = if small {
-                r.width() - 42.
-            } else {
-                r.width() * 0.57
-            };
-            for name in &names {
-                let actual = p
-                    .layout_no_wrap(name.clone(), FontId::new(size, font.clone()), WHITE)
-                    .size()
-                    .x;
-                if actual > max {
-                    size *= max / actual;
-                }
-            }
-            for (i, name) in names.iter().enumerate() {
-                p.text(
-                    pos2(x, y + 42. + i as f32 * size * 1.09),
-                    Align2::LEFT_TOP,
-                    name,
-                    FontId::new(size, font.clone()),
-                    WHITE,
-                );
-            }
-            let sy = y + 53. + size * 2.19;
-            text(
-                &p,
-                pos2(x, sy),
-                Align2::LEFT_TOP,
-                &g.start.format("%A, %d %B  ·  %H:%M").to_string(),
-                15.,
-                WHITE,
-            );
-            let cy = (sy + 43.).min(r.bottom() - if small { 125. } else { 90. });
-            let watch = g.action(false) != 0;
-            let action = Rect::from_min_size(pos2(x, cy), vec2(134., 42.));
-            if pill(
-                ui,
-                action,
-                if watch {
-                    "▶  Watch now"
-                } else {
-                    "Match details"
-                },
-                true,
-                Id::new("play-main"),
-            ) {
-                if watch {
+            if click.clicked() {
+                if playable {
                     self.open(&g, false)
                 } else {
                     self.details(&g)
                 }
             }
-            if pill(
-                ui,
-                action.translate(vec2(144., 0.)),
-                if watch {
-                    "Match details"
-                } else {
-                    "All matches"
-                },
-                false,
-                Id::new("details-main"),
-            ) {
-                if watch {
-                    self.details(&g)
-                } else {
-                    self.go(Page::Watch)
-                }
-            }
-            if !small && watch {
-                let center = r.min + vec2(r.width() * 0.66, r.height() * 0.42);
-                let play = ui.interact(
-                    Rect::from_center_size(center, Vec2::splat(64.)),
-                    Id::new("hero-play"),
-                    Sense::click(),
+            for (i, code, tip) in [(0, 0xe734, "Follow teams"), (1, 0xe712, "Match details")] {
+                let btn = Rect::from_min_size(
+                    button.right_top() + vec2(7. + i as f32 * 40., 0.),
+                    Vec2::splat(33.),
                 );
-                p.circle_filled(center, if play.hovered() { 35. } else { 32. }, LIME);
-                p.add(Shape::convex_polygon(
-                    vec![
-                        center + vec2(-6., -10.),
-                        center + vec2(10., 0.),
-                        center + vec2(-6., 10.),
-                    ],
-                    DARK,
-                    Stroke::NONE,
-                ));
-                if play.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                    self.open(&g, false)
+                if btn.right() > r.right() {
+                    continue;
                 }
-            }
-            let card = if small {
-                Rect::from_min_size(
-                    pos2(r.left() + 17., r.bottom() - 78.),
-                    vec2(r.width() - 34., 64.),
-                )
-            } else {
-                let s = vec2(
-                    (r.width() * 0.30).clamp(229., 381.),
-                    (r.height() * 0.26).clamp(110., 164.),
-                );
-                Rect::from_min_size(r.max - s - vec2(27., 28.), s)
-            };
-            p.rect_filled(card, 22, Color32::from_black_alpha(208));
-            p.rect_stroke(
-                card,
-                22,
-                Stroke::new(1_f32, Color32::from_white_alpha(44)),
-                StrokeKind::Inside,
-            );
-            let c = card.center();
-            for (side, t) in [(-1., &g.a), (1., &g.b)] {
-                let pos = c + vec2(side * card.width() * 0.348, 0.);
-                self.logo(ui, t, pos, if small { 35. } else { 44. });
-                if !small {
-                    text(
-                        &p,
-                        pos + vec2(0., 34.),
-                        Align2::CENTER_CENTER,
-                        &t.code,
-                        12.,
-                        WHITE,
-                    )
-                }
-            }
-            text(
-                &p,
-                c,
-                Align2::CENTER_CENTER,
-                &g.score(self.hide),
-                if small {
-                    26.
-                } else {
-                    (card.width() * 0.117).min(47.)
-                },
-                WHITE,
-            );
-            if !small {
-                text(
-                    &p,
-                    c - vec2(0., card.height() * 0.30),
-                    Align2::CENTER_CENTER,
-                    if live && !self.hide {
-                        &g.status
+                let hit = ui
+                    .interact(btn, ui.id().with(("act", i)), Sense::click())
+                    .on_hover_text(tip);
+                p.rect_filled(
+                    btn,
+                    8,
+                    if hit.hovered() {
+                        self.accent().gamma_multiply(0.3)
                     } else {
-                        LEAGUES[g.l].0
+                        self.paper()
                     },
-                    13.,
-                    LIME,
                 );
-            }
-            if ui
-                .interact(card, Id::new("hero-score"), Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .clicked()
-            {
-                self.details(&g)
-            }
-            if !small && heroes.len() > 1 {
-                for i in 0..heroes.len().min(9) {
-                    let at = pos2(
-                        r.left() + r.width() * 0.046 + 12. + i as f32 * 28.,
-                        r.bottom() - 32.,
-                    );
-                    let dot = Rect::from_center_size(at, vec2(23., 5.));
-                    p.rect_filled(
-                        dot,
-                        3,
-                        if i == index % 9 {
-                            LIME
-                        } else {
-                            Color32::from_white_alpha(90)
+                p.text(
+                    btn.center(),
+                    Align2::CENTER_CENTER,
+                    char::from_u32(code).unwrap(),
+                    FontId::new(15., FontFamily::Name("Icons".into())),
+                    if i == 0 && self.favorite(&g) {
+                        self.accent()
+                    } else {
+                        WHITE
+                    },
+                );
+                if i == 0 {
+                    let id = hit.id.with("follow");
+                    if hit.clicked() {
+                        ui.memory_mut(|m| m.toggle_popup(id));
+                    }
+                    popup_below_widget(
+                        ui,
+                        id,
+                        &hit,
+                        PopupCloseBehavior::CloseOnClickOutside,
+                        |ui| {
+                            for t in [&g.a, &g.b] {
+                                let k = key(g.l, t);
+                                if ui
+                                    .selectable_label(self.fav.contains(&k), &t.name)
+                                    .clicked()
+                                {
+                                    self.follow(k);
+                                    ui.close_menu()
+                                }
+                            }
                         },
                     );
-                    if ui
-                        .interact(
-                            dot.expand2(vec2(1., 9.)),
-                            Id::new(("slide", i)),
-                            Sense::click(),
-                        )
-                        .clicked()
-                    {
-                        self.front.current = key_for(&self.games[heroes[i]]);
+                } else if hit.clicked() {
+                    self.details(&g)
+                }
+            }
+            if heroes.len() > 1 && !small {
+                for (i, advance) in [heroes.len() - 1, 1].into_iter().enumerate() {
+                    let b = Rect::from_center_size(
+                        r.right_bottom() + vec2(-66. + i as f32 * 36., -29.),
+                        Vec2::splat(31.),
+                    );
+                    if b.left() < button.right() + 90. {
+                        continue;
+                    }
+                    let hit = ui.interact(b, ui.id().with(("slide", i)), Sense::click());
+                    p.circle_filled(
+                        b.center(),
+                        15.,
+                        Color32::from_white_alpha(if hit.hovered() { 35 } else { 13 }),
+                    );
+                    text(
+                        &p,
+                        b.center(),
+                        Align2::CENTER_CENTER,
+                        if i == 0 { "‹" } else { "›" },
+                        21.,
+                        WHITE,
+                    );
+                    if hit.clicked() {
+                        self.front.current =
+                            key_for(&self.games[heroes[(index + advance) % heroes.len()]]);
                         self.front.since = now;
-                        self.front.offset = 1.;
                     }
                 }
             }
+            ui.add_space(5.);
+            ui.horizontal(|ui| {
+                ui.heading(if self.games.iter().any(|g| g.state == 1) {
+                    "Live now"
+                } else {
+                    "Up next"
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.link("View schedule").clicked() {
+                        self.filter = None;
+                        self.date = today();
+                        self.go(Page::Watch)
+                    }
+                });
+            });
+            let mut rows: Vec<_> = self
+                .games
+                .iter()
+                .filter(|g| g.state == 1)
+                .cloned()
+                .collect();
+            if rows.is_empty() {
+                rows = mini.iter().map(|&i| self.games[i].clone()).collect()
+            }
+            Frame::NONE
+                .fill(self.paper())
+                .corner_radius(12)
+                .inner_margin(6)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.;
+                    for (i, g) in rows.iter().enumerate() {
+                        let (r, resp) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), 57.), Sense::click());
+                        let p = ui.painter().clone();
+                        if resp.hovered() {
+                            p.rect_filled(r, 7, self.accent().gamma_multiply(0.13));
+                        }
+                        let c = r.left_center();
+                        let muted = Color32::from_gray(168);
+                        if !small {
+                            text(
+                                &p,
+                                c + vec2(18., 0.),
+                                Align2::CENTER_CENTER,
+                                &(i + 1).to_string(),
+                                13.,
+                                muted,
+                            );
+                        }
+                        let at = c + vec2(if small { 20. } else { 57. }, 0.);
+                        self.logo(ui, &g.a, at - vec2(6., 4.), 26.);
+                        self.logo(ui, &g.b, at + vec2(9., 5.), 25.);
+                        let title = if w < 590. {
+                            format!("{} vs {}", g.a.code, g.b.code)
+                        } else {
+                            g.title()
+                        };
+                        let head = at + vec2(33., -10.);
+                        let clip = Rect::from_min_max(r.min, pos2(r.right() - 92., r.bottom()));
+                        text(
+                            &p.with_clip_rect(clip.intersect(ui.clip_rect())),
+                            head,
+                            Align2::LEFT_CENTER,
+                            &title,
+                            14.,
+                            WHITE,
+                        );
+                        text(
+                            &p.with_clip_rect(clip.intersect(ui.clip_rect())),
+                            head + vec2(0., 20.),
+                            Align2::LEFT_CENTER,
+                            LEAGUES[g.l].0,
+                            12.,
+                            muted,
+                        );
+                        if w > 650. {
+                            text(
+                                &p,
+                                pos2(r.right() - 160., c.y),
+                                Align2::CENTER_CENTER,
+                                &if self.hide || g.state != 1 {
+                                    g.start.format("%a %d").to_string()
+                                } else {
+                                    g.status.clone()
+                                },
+                                13.,
+                                muted,
+                            );
+                        }
+                        p.text(
+                            r.right_center() - vec2(16., 0.),
+                            Align2::RIGHT_CENTER,
+                            g.score(self.hide),
+                            bold(15.),
+                            if g.state == 1 { self.accent() } else { WHITE },
+                        );
+                        if resp.clicked() {
+                            self.details(g)
+                        }
+                    }
+                });
         });
     }
-}
-pub fn surface(ctx: &Context) {
-    let r = ctx.screen_rect();
-    let mut mesh = Mesh::default();
-    for j in 0..=8u32 {
-        for i in 0..=16u32 {
-            let x = i as f32 / 16.;
-            let y = j as f32 / 8.;
-            let glow = (-7. * (x - 0.51).powi(2) - 6. * y * y).exp();
-            mesh.colored_vertex(
-                r.min + vec2(x * r.width(), y * r.height()),
-                Color32::from_rgb(
-                    7 + (39. * glow) as u8,
-                    8 + (44. * glow) as u8,
-                    6 + (7. * glow) as u8,
-                ),
-            );
-            if i > 0 && j > 0 {
-                let n = j * 17 + i;
-                mesh.add_triangle(n - 18, n - 17, n);
-                mesh.add_triangle(n - 18, n, n - 1);
-            }
-        }
-    }
-    ctx.layer_painter(LayerId::background())
-        .add(Shape::mesh(mesh));
 }
 impl App {
     pub fn window_strip(&mut self, ctx: &Context) {
@@ -855,12 +1065,15 @@ impl App {
             .frame(Frame::NONE.inner_margin(Margin::symmetric(14, 4)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().button_padding = vec2(5., 1.);
+                    ui.spacing_mut().button_padding = vec2(7., 2.);
                     ui.spacing_mut().item_spacing.x = 6.;
+                    if ctx.screen_rect().width() >= 640. && icon(ui, 0xe700, "Toggle library") {
+                        self.front.slim = !self.front.slim
+                    }
                     if ui
                         .add_enabled(
                             self.dialog.is_some() || !self.prev.is_empty(),
-                            Button::new("‹").frame(false),
+                            Button::new(symbol(0xe76b)).frame(false),
                         )
                         .on_hover_text("Back")
                         .clicked()
@@ -876,7 +1089,10 @@ impl App {
                         }
                     }
                     if ui
-                        .add_enabled(!self.next.is_empty(), Button::new("›").frame(false))
+                        .add_enabled(
+                            !self.next.is_empty(),
+                            Button::new(symbol(0xe76c)).frame(false),
+                        )
                         .on_hover_text("Forward")
                         .clicked()
                     {
@@ -889,7 +1105,7 @@ impl App {
                         }
                     }
                     if ui
-                        .add(Button::new("⟳").frame(false))
+                        .add(Button::new(symbol(0xe72c)).frame(false))
                         .on_hover_text("Refresh")
                         .clicked()
                     {
@@ -914,6 +1130,15 @@ impl App {
                                 })
                             }
                         }
+                        if ctx.screen_rect().width() >= 1010.
+                            && !matches!(self.page, Page::Settings | Page::Account)
+                            && icon(ui, 0xe8fd, "Toggle scoreboard")
+                        {
+                            self.front.hide_scores = !self.front.hide_scores
+                        }
+                        if ctx.screen_rect().width() > 520. && icon(ui, 0xe77b, "Profile") {
+                            self.go(Page::Account)
+                        }
                         let drag = ui.allocate_response(
                             vec2(ui.available_width(), 22.),
                             Sense::click_and_drag(),
@@ -929,113 +1154,6 @@ impl App {
                     });
                 });
             });
-    }
-    pub fn navigation(&mut self, ui: &mut Ui) {
-        let width = ui.available_width();
-        let wide = width >= 815.;
-        let pages = [
-            (Page::Home, "Home"),
-            (Page::Table, "Standings"),
-            (Page::Teams, "My Teams"),
-            (Page::Watch, "Watch"),
-        ];
-        let (r, _) =
-            ui.allocate_exact_size(vec2(width, if wide { 64. } else { 53. }), Sense::hover());
-        let p = ui.painter().clone();
-        p.rect_filled(
-            r,
-            36,
-            Color32::from_black_alpha(if self.page == Page::Home { 54 } else { 190 }),
-        );
-        p.rect_stroke(
-            r,
-            36,
-            Stroke::new(1_f32, Color32::from_white_alpha(24)),
-            StrokeKind::Inside,
-        );
-        let c = r.center();
-        style::logo(
-            ui,
-            Rect::from_center_size(pos2(r.left() + 30., c.y), Vec2::splat(34.)),
-        );
-        if width > 460. {
-            text(
-                &p,
-                pos2(r.left() + 53., c.y),
-                Align2::LEFT_CENTER,
-                "SportsHub",
-                20.,
-                WHITE,
-            );
-        }
-        let mut items = ui.new_child(
-            UiBuilder::new()
-                .max_rect(r.shrink2(vec2(12., 3.)))
-                .layout(Layout::right_to_left(Align::Center)),
-        );
-        if items
-            .add(
-                Button::new(RichText::new("Profile").color(DARK).strong())
-                    .fill(LIME)
-                    .corner_radius(20)
-                    .min_size(vec2(83., 36.)),
-            )
-            .clicked()
-        {
-            self.go(Page::Account)
-        }
-        if items
-            .add(
-                Button::new(RichText::new("⚙").color(WHITE).size(18.))
-                    .min_size(Vec2::splat(35.))
-                    .fill(Color32::from_white_alpha(20)),
-            )
-            .on_hover_text("Settings")
-            .clicked()
-        {
-            self.go(Page::Settings)
-        }
-        if wide {
-            for (i, (page, name)) in pages.iter().enumerate() {
-                let rect =
-                    Rect::from_center_size(c + vec2((i as f32 - 1.5) * 103., 0.), vec2(98., 37.));
-                let on = self.page == *page;
-                let response = ui
-                    .interact(rect, Id::new(("route", i)), Sense::click())
-                    .on_hover_cursor(CursorIcon::PointingHand);
-                if on || response.hovered() {
-                    p.rect_filled(
-                        rect,
-                        22,
-                        if on {
-                            LIME
-                        } else {
-                            Color32::from_white_alpha(26)
-                        },
-                    );
-                }
-                text(
-                    &p,
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    name,
-                    15.,
-                    if on { DARK } else { WHITE },
-                );
-                if response.clicked() {
-                    self.go(*page)
-                }
-            }
-        } else {
-            items.menu_button(RichText::new("Menu").color(WHITE), |ui| {
-                for (page, name) in pages {
-                    if ui.selectable_label(self.page == page, name).clicked() {
-                        self.go(page);
-                        ui.close_menu();
-                    }
-                }
-            });
-        }
     }
     pub fn account_page(&mut self, ui: &mut Ui) {
         ScrollArea::vertical().show(ui, |ui| {

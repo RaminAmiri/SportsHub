@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.12.0
+
+Desktop library, scoreboard and match list inspired by Sonora. Collapse the library with the upper-left button. Toggle the scoreboard beside Profile. Small windows use a compact menu. Rose replaces Sunrise. Expanded playback keeps the full window.
+
 ## Version 0.11.0
 
 Watch adds ATP and WTA singles, UFC bouts, Big Bash, IPL, NCAA women’s volleyball and WNBA when scheduled by ESPN. Athlete events show contest details rather than team rosters. Feeds and portraits can be incomplete. No paid API is required.

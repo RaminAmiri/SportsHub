@@ -241,7 +241,7 @@ impl App {
             }
         }
         let x = track.left() + ratio * track.width();
-        let hot = style::rgb(0xff5428);
+        let hot = self.accent();
         p.line_segment(
             [track.left_center(), track.right_center()],
             Stroke::new(4_f32, Color32::from_white_alpha(100)),
