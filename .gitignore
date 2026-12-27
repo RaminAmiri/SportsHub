@@ -1,0 +1,12 @@
+/target/
+/windows/
+profile/
+*.exe
+*.dll
+*.cache
+*.log
+*.m3u*
+*.xml
+sources.bin
+preferences.json
+.env*

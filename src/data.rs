@@ -1,0 +1,300 @@
+use chrono::{DateTime, Local, NaiveDate};
+use serde_json::Value as V;
+use std::{io::Read, sync::OnceLock, time::Duration};
+pub const LEAGUES: &[(&str, &str)] = &[
+    ("NBA", "basketball/nba"),
+    ("Premier League", "soccer/eng.1"),
+    ("NFL", "football/nfl"),
+    ("NHL", "hockey/nhl"),
+    ("LaLiga", "soccer/esp.1"),
+    ("Champions League", "soccer/uefa.champions"),
+    ("Serie A", "soccer/ita.1"),
+    ("Bundesliga", "soccer/ger.1"),
+    ("MLB", "baseball/mlb"),
+    ("Ligue 1", "soccer/fra.1"),
+    ("MLS", "soccer/usa.1"),
+    ("Europa League", "soccer/uefa.europa"),
+];
+pub fn fetch(url: &str, max: u64) -> Option<Vec<u8>> {
+    static HTTP: OnceLock<ureq::Agent> = OnceLock::new();
+    let mut b = vec![];
+    let input: Box<dyn Read> = if url.starts_with("https://") || url.starts_with("http://") {
+        let agent = HTTP.get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .tls_connector(std::sync::Arc::new(
+                    native_tls::TlsConnector::new().unwrap(),
+                ))
+                .timeout(Duration::from_secs(18))
+                .build()
+        });
+        agent.get(url).call().ok()?.into_reader()
+    } else {
+        Box::new(std::fs::File::open(url).ok()?)
+    };
+    input.take(max + 1).read_to_end(&mut b).ok()?;
+    (b.len() as u64 <= max).then_some(b)
+}
+pub fn json(url: &str) -> Option<V> {
+    serde_json::from_slice(&fetch(url, 16000000)?).ok()
+}
+fn text(v: &V) -> String {
+    v.as_str().unwrap_or_default().to_owned()
+}
+pub fn list(v: &V) -> impl Iterator<Item = &V> {
+    v.as_array().into_iter().flatten()
+}
+#[derive(Clone, Default, Debug)]
+pub struct Team {
+    pub id: String,
+    pub name: String,
+    pub code: String,
+    pub color: [u8; 3],
+    pub logo: String,
+    pub score: String,
+    pub record: String,
+}
+pub fn team(c: &V) -> Team {
+    let t = &c["team"];
+    let rgb = u32::from_str_radix(&text(&t["color"]), 16)
+        .unwrap_or(0x345775)
+        .to_be_bytes();
+    let mut logo = text(&t["logo"]);
+    if logo.is_empty() {
+        logo = text(&t["logos"][0]["href"])
+    }
+    Team {
+        id: text(&t["id"]),
+        name: text(&t["displayName"]),
+        code: text(&t["abbreviation"]),
+        color: [rgb[1], rgb[2], rgb[3]],
+        logo,
+        score: c["score"]
+            .as_str()
+            .or(c["score"]["displayValue"].as_str())
+            .unwrap_or("")
+            .into(),
+        record: text(&c["records"][0]["summary"]),
+    }
+}
+#[derive(Clone, Debug)]
+pub struct Game {
+    pub l: usize,
+    pub id: String,
+    pub a: Team,
+    pub b: Team,
+    pub start: DateTime<Local>,
+    pub state: i32,
+    pub status: String,
+    pub venue: String,
+    pub networks: Vec<String>,
+}
+impl Game {
+    pub fn title(&self) -> String {
+        format!("{} vs {}", self.a.name, self.b.name)
+    }
+    pub fn day(&self) -> NaiveDate {
+        self.start.date_naive()
+    }
+    pub fn score(&self, hide: bool) -> String {
+        if self.state == 0 {
+            self.start.format("%H:%M").to_string()
+        } else if hide || self.a.score.is_empty() {
+            if self.state == 1 { "LIVE" } else { "FINAL" }.into()
+        } else {
+            format!("{} – {}", self.a.score, self.b.score)
+        }
+    }
+    pub fn action(&self, matched: bool) -> i32 {
+        let d = |day: NaiveDate| day.format("%Y%m%d").to_string().parse().unwrap();
+        sportshub::match_action(
+            self.state,
+            d(self.day()),
+            d(Local::now().date_naive()),
+            matched as i32,
+            0,
+        )
+    }
+}
+pub fn parse(v: &V, l: usize) -> Vec<Game> {
+    list(&v["events"])
+        .filter_map(|e| {
+            let c = &e["competitions"][0];
+            let sides = c["competitors"].as_array()?;
+            if sides.len() < 2 {
+                return None;
+            }
+            let a = if sides[0]["homeAway"] == "home" && !LEAGUES[l].1.starts_with("soccer") {
+                1
+            } else {
+                0
+            };
+            let status = if e["status"].is_object() {
+                &e["status"]["type"]
+            } else {
+                &c["status"]["type"]
+            };
+            Some(Game {
+                l,
+                id: text(&e["id"]),
+                a: team(&sides[a]),
+                b: team(&sides[1 - a]),
+                start: {
+                    let t = e["date"].as_str()?;
+                    DateTime::parse_from_rfc3339(t)
+                        .or_else(|_| DateTime::parse_from_str(t, "%Y-%m-%dT%H:%M%#z"))
+                        .ok()?
+                }
+                .with_timezone(&Local),
+                state: match status["state"].as_str() {
+                    Some("in") => 1,
+                    Some("post") => 2,
+                    _ => 0,
+                },
+                status: text(&status["shortDetail"]),
+                venue: text(&c["venue"]["fullName"]),
+                networks: list(&c["broadcasts"])
+                    .flat_map(|x| list(&x["names"]))
+                    .map(text)
+                    .collect(),
+            })
+        })
+        .collect()
+}
+pub fn board(l: usize, date: NaiveDate) -> String {
+    format!(
+        "https://site.api.espn.com/apis/site/v2/sports/{}/scoreboard?dates={}",
+        LEAGUES[l].1,
+        date.format("%Y%m%d")
+    )
+}
+pub fn standings(l: usize) -> String {
+    format!(
+        "https://site.api.espn.com/apis/v2/sports/{}/standings",
+        LEAGUES[l].1
+    )
+}
+pub fn schedule(key: &str) -> Option<(usize, String)> {
+    let (l, id) = key.split_once(':')?;
+    let l = l.parse::<usize>().ok()?;
+    let path = LEAGUES.get(l)?.1;
+    Some((
+        l,
+        format!(
+            "https://site.api.espn.com/apis/site/v2/sports/{path}/teams/{id}/schedule?fixture=true"
+        ),
+    ))
+}
+#[derive(Default, Clone)]
+pub struct Channel {
+    pub name: String,
+    pub id: String,
+    pub url: String,
+    pub group: String,
+    pub now: String,
+}
+pub fn playlist(s: &str) -> Vec<Channel> {
+    let mut channels = vec![];
+    let mut entry = None;
+    for line in s.lines().map(str::trim) {
+        if line.starts_with("#EXTINF:") {
+            let attr = |k: &str| {
+                line.split_once(&format!("{k}=\""))
+                    .and_then(|(_, s)| s.split('"').next())
+                    .unwrap_or("")
+                    .to_owned()
+            };
+            entry = Some(Channel {
+                name: line.rsplit(',').next().unwrap_or("").into(),
+                id: attr("tvg-id"),
+                group: attr("group-title"),
+                ..Default::default()
+            })
+        } else if line.starts_with("https://") || line.starts_with("http://") {
+            if let Some(mut c) = entry.take() {
+                if !line.contains("/movie/") && !line.contains("/series/") {
+                    c.url = line.into();
+                    channels.push(c)
+                }
+            }
+        }
+    }
+    channels
+}
+pub fn guide(xml: &[u8], channels: &mut [Channel]) {
+    use quick_xml::{events::Event, Reader};
+    let mut reader = Reader::from_reader(xml);
+    let mut active = None;
+    let mut title = false;
+    let mut now = std::collections::HashMap::new();
+    let time = chrono::Utc::now();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) if e.name().as_ref() == b"programme" => {
+                let attr = |key: &[u8]| {
+                    e.attributes()
+                        .flatten()
+                        .find(|a| a.key.as_ref() == key)
+                        .and_then(|a| a.unescape_value().ok().map(|s| s.into_owned()))
+                };
+                let date = |k: &[u8]| DateTime::parse_from_str(&attr(k)?, "%Y%m%d%H%M%S %z").ok();
+                active = match (date(b"start"), date(b"stop")) {
+                    (Some(a), Some(b)) if a <= time && b > time => attr(b"channel"),
+                    _ => None,
+                };
+            }
+            Ok(Event::Start(e)) => title = e.name().as_ref() == b"title",
+            Ok(Event::End(_)) => title = false,
+            Ok(Event::Text(t)) if title => {
+                if let Some(id) = active.take() {
+                    now.insert(id, t.unescape().unwrap_or_default().into_owned());
+                }
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+    }
+    for c in channels {
+        if let Some(t) = now.get(&c.id) {
+            c.now = t.clone()
+        }
+    }
+}
+pub fn quality(c: &Channel, g: &Game) -> i32 {
+    let n = format!("{} {}", c.name, c.now).to_lowercase();
+    let has = |s: &str| s.len() >= 3 && n.contains(&s.to_lowercase());
+    if has(&g.a.name) && has(&g.b.name) {
+        100
+    } else if has(&g.a.name) || has(&g.b.name) {
+        50
+    } else if g.networks.iter().any(|x| has(x)) {
+        20
+    } else {
+        0
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn live_only() {
+        let c=playlist("#EXTINF:-1 tvg-id=\"a\",TV\nhttps://host/live/1\n#EXTINF:-1,Film\nhttps://host/movie/2");
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].id, "a");
+    }
+    #[test]
+    fn scores() {
+        let v = serde_json::json!({"events":[{"date":"2026-12-10T15:30Z","competitions":[{"competitors":[{"team":{"id":"1"}},{"team":{"id":"2"}}]}]}]});
+        assert_eq!(parse(&v, 0).len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod guide_tests {
+    use super::*;
+    #[test]
+    fn guide_only_selects_current_show() {
+        let mut c = playlist("#EXTINF:-1 tvg-id=\"a\",Sports\nhttps://example.invalid/live/1");
+        guide(br#"<tv><programme start="20020101000000 +0000" stop="20030101000000 +0000" channel="a"><title>Old</title></programme><programme start="20200101000000 +0000" stop="20990101000000 +0000" channel="a"><title>Home &amp; Away</title></programme></tv>"#,&mut c);
+        assert_eq!(c[0].now, "Home & Away");
+    }
+}
