@@ -79,7 +79,7 @@ fn cache(url: &str) -> PathBuf {
     dir().join(format!("{:x}.cache", h.finish()))
 }
 enum Msg {
-    Photo(String, Option<(std::sync::Arc<[u8]>, &'static str)>),
+    Photo(String, front::Photo),
     Cached(Source, Vec<Channel>),
     Upgrade(String),
     CacheSize(u64),
@@ -790,6 +790,7 @@ impl App {
             }
         }
         p.add(Shape::mesh(mesh));
+        let faces = self.card_art(ui, g, boxr);
         for (side, team) in [(-1., &g.a), (1., &g.b)] {
             if let Some(bytes) = self.logos.get(&team.logo).filter(|b| !b.is_empty()) {
                 let image = Image::from_bytes(format!("bytes://{}.png", team.logo), bytes.clone())
@@ -843,7 +844,12 @@ impl App {
         let size = if detail { (w * 0.14).min(98.) } else { 51. };
         for (i, t) in [&g.a, &g.b].iter().enumerate() {
             let x = c.x + w * if i == 0 { -0.31 } else { 0.31 };
-            self.logo(ui, t, pos2(x, c.y - 5.), size);
+            let center = pos2(x, c.y - 5.);
+            if self.portrait(ui, &faces[i], center, size * 1.12) {
+                self.logo(ui, t, center + vec2(size * 0.41, size * 0.3), size * 0.44)
+            } else {
+                self.logo(ui, t, center, size)
+            }
             let label = if detail && w > 510. {
                 t.name.as_str()
             } else {
@@ -1257,7 +1263,7 @@ impl App {
             ui.horizontal_wrapped(|ui|{
             if ui.button("Check for updates").clicked(){self.upgrade="Checking releases…".into();let tx=self.tx.clone();thread::spawn(move||{let _=tx.send(Msg::Upgrade(storage::check_release()));});}
             ui.hyperlink_to("Releases","https://github.com/RaminAmiri/SportsHub/releases");
-            if ui.button("Clear sports cache").clicked(){let tx=self.tx.clone();self.logos.clear();thread::spawn(move||{let _=tx.send(Msg::CacheSize(storage::trim(&dir(),0)));});}
+            if ui.button("Clear sports cache").clicked(){let tx=self.tx.clone();self.logos.clear();self.front=Default::default();thread::spawn(move||{let _=tx.send(Msg::CacheSize(storage::trim(&dir(),0)));});}
             ui.small(format!("Last cache scan   {:.1} MB",self.cache_size as f64/1048576.));
             });
             ui.label(&self.upgrade);

@@ -469,7 +469,7 @@ impl App {
     }
 }
 
-fn photo(a: &Value) -> String {
+pub(super) fn photo(a: &Value) -> String {
     a["headshot"]
         .as_str()
         .or_else(|| a["headshot"]["href"].as_str())

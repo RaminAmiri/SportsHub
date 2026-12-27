@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.9.0
+
+Shared ESPN event and team imagery across Home, Watch, My Teams and match details. Portraits illustrate team leaders or starters. Clear sports cache in Settings. Feed availability varies and image rights are separate from access.
+
 ## Version 0.8.0
 
 Home uses a dedicated lime and charcoal layout. Its carousel cycles every seven seconds through the next fixture for each favorite team, falling back to live games or the nearest kickoff. Select one of the five score cards for match details, stats, available lineups and channel options. Watch contains the full schedule. Profile and Settings are available from the navigation bar. Expanded playback hides the window strip.

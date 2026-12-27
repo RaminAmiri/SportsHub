@@ -3,7 +3,153 @@ use std::sync::Arc;
 const LIME: Color32 = Color32::from_rgb(201, 235, 17);
 const WHITE: Color32 = Color32::WHITE;
 const DARK: Color32 = Color32::from_rgb(14, 15, 12);
-type Photo = (Arc<[u8]>, &'static str);
+#[derive(Clone, Default)]
+pub struct Photo {
+    pic: Option<(Arc<[u8]>, String, f32)>,
+    faces: [String; 2],
+}
+fn fresh(path: &std::path::Path, secs: u64) -> bool {
+    fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|d| d.as_secs() < secs)
+}
+fn face(summary: &Value, t: &Team) -> String {
+    let mut players = vec![];
+    for side in list(&summary["rosters"]).filter(|s| s["team"]["id"] == t.id) {
+        players.extend(
+            list(&side["roster"])
+                .filter(|r| r["starter"] == true)
+                .map(|r| &r["athlete"]),
+        );
+    }
+    for side in list(&summary["leaders"]).filter(|s| s["team"]["id"] == t.id) {
+        players.extend(
+            list(&side["leaders"])
+                .flat_map(|c| list(&c["leaders"]))
+                .map(|r| &r["athlete"]),
+        );
+    }
+    for side in list(&summary["boxscore"]["players"]).filter(|s| s["team"]["id"] == t.id) {
+        players.extend(
+            list(&side["statistics"])
+                .flat_map(|c| list(&c["athletes"]))
+                .filter(|r| r["starter"] == true)
+                .map(|r| &r["athlete"]),
+        );
+    }
+    players
+        .into_iter()
+        .map(sports::photo)
+        .find(|u| u.starts_with("https://a.espncdn.com/"))
+        .unwrap_or_default()
+}
+fn download(url: &str) -> Option<(Arc<[u8]>, f32)> {
+    if !photo_url(url) {
+        return None;
+    }
+    let path = cache(url);
+    let cached = fresh(&path, 86400);
+    let bytes = if cached {
+        fs::read(&path).ok()?
+    } else {
+        fetch(url, 4000000)?
+    };
+    let (w, h) = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    if w < h || w < 400 || w > 4800 || h > 3200 {
+        return None;
+    }
+    if !cached {
+        let _ = storage::atomic(&path, &bytes);
+    }
+    Some((bytes.into(), w as f32 / h as f32))
+}
+fn load_photo(g: &Game) -> Photo {
+    let path = cache(&format!("art-v2:{}:{}:{}", LEAGUES[g.l].1, g.id, g.state));
+    let ttl = if g.state == 1 { 900 } else { 43200 };
+    let record = read_json(path.clone());
+    let restore = || {
+        let mut photo = Photo::default();
+        for i in 0..2 {
+            if let Some(url) = record["faces"][i]
+                .as_str()
+                .filter(|u| u.starts_with("https://a.espncdn.com/"))
+            {
+                photo.faces[i] = url.into();
+            }
+        }
+        let url = record["url"].as_str().unwrap_or_default();
+        photo.pic =
+            download(url).map(|(b, r)| (b, record["credit"].as_str().unwrap_or("ESPN").into(), r));
+        photo
+    };
+    if fresh(&path, ttl) {
+        return restore();
+    }
+    let base = format!(
+        "https://site.api.espn.com/apis/site/v2/sports/{}",
+        LEAGUES[g.l].1
+    );
+    let summary = if g.id.contains(':') {
+        None
+    } else {
+        data::json(&format!("{base}/summary?event={}", g.id))
+    };
+    let v = summary.as_ref().unwrap_or(&Value::Null);
+    let faces = [face(v, &g.a), face(v, &g.b)];
+    let mut choices: Vec<_> = list(&v["article"]["images"])
+        .filter_map(|i| i["url"].as_str())
+        .filter(|u| photo_url(u))
+        .map(|u| (u.to_string(), "Event coverage · ESPN"))
+        .collect();
+    for team in [None, Some(&g.a), Some(&g.b)] {
+        if let Some(t) = team {
+            if t.id.is_empty() || g.id.contains(':') {
+                continue;
+            }
+            let url = format!("{base}/news?team={}&limit=10", t.id);
+            let news_path = cache(&url);
+            let news = if fresh(&news_path, 3600) {
+                read_json(news_path)
+            } else if let Some(n) = data::json(&url) {
+                let _ = storage::atomic(&news_path, n.to_string().as_bytes());
+                n
+            } else {
+                Value::Null
+            };
+            if let Some(u) = team_story(&news, g) {
+                choices.push((u, "Team coverage · ESPN"))
+            }
+        }
+        for (url, credit) in choices.drain(..).take(3) {
+            if let Some((b, r)) = download(&url) {
+                let _ = storage::atomic(
+                    &path,
+                    json!({"url":url,"credit":credit,"faces":faces})
+                        .to_string()
+                        .as_bytes(),
+                );
+                return Photo {
+                    pic: Some((b, credit.into(), r)),
+                    faces,
+                };
+            }
+        }
+    }
+    if record["url"].is_string() {
+        return restore();
+    }
+    if summary.is_some() {
+        let _ = storage::atomic(&path, json!({"faces":faces}).to_string().as_bytes());
+    }
+    Photo { pic: None, faces }
+}
+
 #[derive(Default)]
 pub struct Front {
     current: String,
@@ -11,6 +157,7 @@ pub struct Front {
     offset: f32,
     requested: HashSet<String>,
     photos: HashMap<String, Photo>,
+    times: HashMap<String, Instant>,
 }
 fn key_for(g: &Game) -> String {
     format!("{}-{}", g.l, g.id)
@@ -51,49 +198,6 @@ fn team_story(news: &Value, g: &Game) -> Option<String> {
         }
     }
     best.map(|(_, s)| s)
-}
-fn load_photo(g: &Game) -> Option<Photo> {
-    let base = format!(
-        "https://site.api.espn.com/apis/site/v2/sports/{}",
-        LEAGUES[g.l].1
-    );
-    let summary = data::json(&format!("{base}/summary?event={}", g.id)).unwrap_or_default();
-    let primary = list(&summary["article"]["images"])
-        .filter_map(|i| i["url"].as_str())
-        .find(|url| photo_url(url));
-    let image = |s: &str, label| -> Option<Photo> {
-        let bytes = fetch(s, 4000000)?;
-        let (w, h) = image::ImageReader::new(std::io::Cursor::new(&bytes))
-            .with_guessed_format()
-            .ok()?
-            .into_dimensions()
-            .ok()?;
-        if w < h || w < 400 || w > 4800 || h > 3200 {
-            return None;
-        }
-        Some((bytes.into(), label))
-    };
-    if let Some(url) = primary.filter(|s| s.contains("/photo/")) {
-        if let Some(p) = image(url, "Match photo · ESPN") {
-            return Some(p);
-        }
-    }
-    for team in [&g.a, &g.b] {
-        if let Some(url) = data::json(&format!("{base}/news?team={}&limit=10", team.id))
-            .and_then(|v| team_story(&v, g))
-        {
-            if let Some(p) = image(&url, "Team photo · ESPN") {
-                return Some(p);
-            }
-        }
-    }
-    primary
-        .or_else(|| {
-            summary["videos"][0]["thumbnail"]
-                .as_str()
-                .filter(|s| photo_url(s))
-        })
-        .and_then(|u| image(u, "Match footage · ESPN"))
 }
 fn choices(games: &[Game], fav: &HashSet<String>, now: i64) -> (Vec<usize>, Vec<usize>) {
     let mut ids: Vec<_> = (0..games.len())
@@ -170,26 +274,36 @@ fn pill(ui: &mut Ui, r: Rect, label: &str, highlight: bool, id: Id) -> bool {
     res.clicked()
 }
 impl App {
-    pub fn accept_photo(&mut self, id: String, photo: Option<Photo>, ctx: &Context) {
-        if self.front.photos.len() >= 8 {
+    pub fn accept_photo(&mut self, id: String, photo: Photo, ctx: &Context) {
+        self.front.requested.remove(&id);
+        if self.front.photos.len() >= 48 {
             if let Some(old) = self
                 .front
                 .photos
                 .keys()
-                .find(|s| **s != self.front.current)
+                .filter(|s| **s != self.front.current)
+                .min_by_key(|s| self.front.times.get(*s))
                 .cloned()
             {
                 self.front.photos.remove(&old);
-                self.front.requested.remove(&old);
+                self.front.times.remove(&old);
                 ctx.forget_image(&format!("bytes://photo-{old}.jpg"));
             }
         }
-        if let Some(pic) = photo {
-            self.front.photos.insert(id, pic);
-        }
+        ctx.forget_image(&format!("bytes://photo-{id}.jpg"));
+        self.front.times.insert(id.clone(), Instant::now());
+        self.front.photos.insert(id, photo);
     }
     fn request_photo(&mut self, g: &Game) {
         let id = key_for(g);
+        if let Some(at) = self.front.times.get(&id) {
+            if at.elapsed().as_secs() < 900 {
+                return;
+            }
+        }
+        if self.front.requested.len() >= 4 {
+            return;
+        }
         if !self.front.requested.insert(id.clone()) {
             return;
         }
@@ -199,6 +313,41 @@ impl App {
             let photo = load_photo(&game);
             let _ = tx.send(Msg::Photo(id, photo));
         });
+    }
+    pub(super) fn portrait(&mut self, ui: &Ui, url: &String, c: Pos2, size: f32) -> bool {
+        if url.is_empty() {
+            return false;
+        }
+        let rect = Rect::from_center_size(c, Vec2::splat(size));
+        if !self.logos.get(url).is_some_and(|b| !b.is_empty()) {
+            self.preload(url);
+            return false;
+        }
+        ui.painter()
+            .circle_filled(c, size / 2., Color32::from_black_alpha(90));
+        Image::from_bytes(format!("bytes://{}.png", url), self.logos[url].clone())
+            .corner_radius((size / 2.) as u8)
+            .paint_at(ui, rect);
+        true
+    }
+    pub fn card_art(&mut self, ui: &Ui, g: &Game, r: Rect) -> [String; 2] {
+        self.request_photo(g);
+        let Some(photo) = self.front.photos.get(&key_for(g)) else {
+            return Default::default();
+        };
+        if let Some((bytes, _, aspect)) = &photo.pic {
+            let ratio = aspect / r.aspect_ratio();
+            let x = (1. - 1. / ratio).max(0.) / 2.;
+            let y = (1. - ratio).max(0.) / 2.;
+            Image::from_bytes(format!("bytes://photo-{}.jpg", key_for(g)), bytes.clone())
+                .corner_radius(18)
+                .uv(Rect::from_min_max(pos2(x, y), pos2(1. - x, 1. - y)))
+                .tint(Color32::from_white_alpha(125))
+                .paint_at(ui, r);
+            ui.painter()
+                .rect_filled(r, 18, Color32::from_black_alpha(82));
+        }
+        photo.faces.clone()
     }
     fn details(&mut self, g: &Game) {
         self.search.clear();
@@ -355,13 +504,18 @@ impl App {
                 28,
                 Color32::from_rgb(g.b.color[0] / 2, g.b.color[1] / 2, g.b.color[2] / 2),
             );
-            if let Some((bytes, credit)) = self.front.photos.get(&self.front.current) {
+            if let Some((bytes, credit, aspect)) = self
+                .front
+                .photos
+                .get(&self.front.current)
+                .and_then(|p| p.pic.as_ref())
+            {
                 let img = Image::from_bytes(
                     format!("bytes://photo-{}.jpg", self.front.current),
                     bytes.clone(),
                 )
                 .corner_radius(28);
-                let ratio = 1.7778 / (r.width() / r.height());
+                let ratio = *aspect / (r.width() / r.height());
                 let dx = (1. - 1. / ratio).max(0.) * 0.5;
                 let dy = (1. - ratio).max(0.) * 0.35;
                 img.uv(Rect::from_min_max(
@@ -378,12 +532,22 @@ impl App {
                     WHITE,
                 );
             } else {
-                self.logo(
-                    ui,
-                    &g.b,
-                    pos2(r.left() + r.width() * 0.75, r.center().y),
-                    r.height().min(r.width() * 0.4) * 0.64,
-                );
+                let faces = self
+                    .front
+                    .photos
+                    .get(&self.front.current)
+                    .map(|p| p.faces.clone())
+                    .unwrap_or_default();
+                for (i, t) in [&g.a, &g.b].iter().enumerate() {
+                    let size = r.height().min(r.width() * 0.48) * 0.49;
+                    let center = pos2(
+                        r.left() + r.width() * (0.63 + i as f32 * 0.21),
+                        r.center().y,
+                    );
+                    if !self.portrait(ui, &faces[i], center, size) {
+                        self.logo(ui, t, center, size * 0.78)
+                    }
+                }
             }
             let mut shade = Mesh::default();
             for i in 0..=75u32 {
@@ -693,9 +857,6 @@ impl App {
                         .on_hover_text("Refresh")
                         .clicked()
                     {
-                        self.front
-                            .requested
-                            .retain(|id| self.front.photos.contains_key(id));
                         self.refresh();
                         self.sources();
                         if self.page == Page::Table {
@@ -916,6 +1077,12 @@ mod tests {
         );
         assert_eq!(choices(&games, &HashSet::new(), now).1, vec![1]);
         assert_eq!(choices(&games[2..], &HashSet::new(), now).1, vec![2]);
+    }
+    #[test]
+    fn only_use_matching_team_heads() {
+        let s = json!({"rosters":[{"team":{"id":"5"},"roster":[{"starter":true,"athlete":{"headshot":"https://a.espncdn.com/i/5.png"}}]}]});
+        assert!(face(&s, &game("7", 1, 0).a).is_empty());
+        assert!(face(&s, &game("5", 1, 0).a).ends_with("5.png"));
     }
     #[test]
     fn matching_photo_only() {
