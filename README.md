@@ -4,13 +4,21 @@
 
 Open windows/SportsHub.exe with libmpv-2.dll beside it. Keep this folder writable. The app creates its own profile folder beside the executable. No Flutter or Dart installation is needed.
 
+## Version 0.4.0
+
+Open Match details from the spotlight or right-click a poster. Overview links to each team profile. Select a squad member for player details and hover a recent result for the score. You can also open profiles by selecting a team in Standings.
+
+Game stats compares the two teams. Lineups shows starters and substitutes or box-score participants, with expandable player statistics. Timeline shows key events or play-by-play. Live match tabs refresh every 30 seconds while open. Hide scores suppresses results, statistics and timelines. Rosters, player photos, events and form depend on coverage. Form uses up to five completed fixtures with numeric scores, newest first.
+
+Added the English Championship, Eredivisie, Primeira Liga and Süper Lig. Existing league IDs are preserved.
+
 ## Version 0.3.0
 
 Home now features a spotlight carousel. Follow a team with the star in the match panel or match details. Live and upcoming favorites take priority on Today, even beyond the three-day schedule when the provider lists later fixtures. Choose a different date to focus the carousel on that day. Use Details to inspect a match without starting playback. The interface uses layered translucent panels and gradients drawn by egui.
 
 ## First use
 
-- Home loads scores from ESPN public endpoints for twelve competitions. Click Refresh to reload the selected schedule, M3U channels and XMLTV listings. Feed availability and league coverage vary.
+- Home loads scores from ESPN public endpoints for sixteen competitions. Click Refresh to reload the selected schedule, M3U channels and XMLTV listings. Feed availability and league coverage vary.
 - In Settings select Xtream Codes. Enter your provider's server URL including the protocol and port, username and password, then choose Connect & save. The XMLTV guide loads automatically unless you supply a custom guide. Try HLS if your provider does not support MPEG-TS.
 - Alternatively select M3U playlist and enter a URL or local file path plus an optional XMLTV guide. The app keeps both configurations with one active at a time. Switching takes effect after a successful connection.
 - New logins and playlist URLs are protected with Windows DPAPI in profile/sources.bin. Do not share your profile folder. Use HTTPS where supported. HTTP connections transmit credentials unencrypted.

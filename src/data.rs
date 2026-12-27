@@ -14,6 +14,10 @@ pub const LEAGUES: &[(&str, &str)] = &[
     ("Ligue 1", "soccer/fra.1"),
     ("MLS", "soccer/usa.1"),
     ("Europa League", "soccer/uefa.europa"),
+    ("Championship", "soccer/eng.2"),
+    ("Eredivisie", "soccer/ned.1"),
+    ("Primeira Liga", "soccer/por.1"),
+    ("Süper Lig", "soccer/tur.1"),
 ];
 pub fn fetch(url: &str, max: u64) -> Option<Vec<u8>> {
     static HTTP: OnceLock<ureq::Agent> = OnceLock::new();

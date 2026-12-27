@@ -5,7 +5,7 @@ After each phase, test the changes, report completed and outstanding items, upda
 
 - [x] 1. Core functionality (v0.2.0) — integrated playback, Dynamic Island, channel matching, stream fallback, quality selection, account information and reconnection.
 - [x] 2. Interface and Liquid Glass (v0.3.0) — translucent surfaces, navigation, transitions, personalized Home, favorite team posters and match details.
-- [ ] 3. Sports experience — team and player profiles, form, lineups, match timelines, statistics, standings and expanded league coverage.
+- [x] 3. Sports experience (v0.4.0) — team and player profiles, form, lineups, match timelines, statistics, standings and expanded league coverage.
 - [ ] 4. Advanced playback — picture-in-picture, multiview, audio and subtitle controls, hardware acceleration, timeshift and shortcuts.
 - [ ] 5. Performance and reliability — startup, EPG synchronization, storage, caching, recovery, updates and Windows installer.
 

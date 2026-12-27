@@ -209,7 +209,8 @@ impl App {
                         ui.horizontal(|ui| {
                             if ui.button("Details").clicked() {
                                 self.stats = Value::Null;
-                                self.show_stats = false;
+                                self.summary_request = None;
+                                self.tab = Default::default();
                                 self.search.clear();
                                 self.dialog = Some((g.clone(), false));
                             }
