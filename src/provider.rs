@@ -161,14 +161,25 @@ impl Source {
             return Err("No live channels found. Check the playlist or subscription.");
         }
         let mut msg = format!("Connected  ·  {} live channels", c.len());
-        if !xml.is_empty() {
-            if fetch(&xml, 160_000_000).is_some_and(|b| guide(&b, &mut c)) {
-                msg.push_str(&format!(
-                    "  ·  {} current listings",
-                    c.iter().filter(|x| !x.now.is_empty()).count()
-                ))
+        let mut seen = std::collections::HashSet::new();
+        let mut loaded = 0;
+        for link in xml.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            if seen.insert(link) && fetch(link, 160_000_000).is_some_and(|b| guide(&b, &mut c)) {
+                loaded += 1;
+            }
+        }
+        if !seen.is_empty() {
+            if loaded == 0 {
+                msg.push_str("  ·  Guide unavailable");
             } else {
-                msg.push_str("  ·  Guide unavailable")
+                msg.push_str(&format!(
+                    "  ·  {loaded}/{} guides  ·  {} current listings",
+                    seen.len(),
+                    c.iter().filter(|x| !x.now.is_empty()).count()
+                ));
+                if loaded < seen.len() {
+                    msg.push_str("  ·  Some guides unavailable");
+                }
             }
         }
         Ok((c, msg))
@@ -331,6 +342,27 @@ mod tests {
         assert!(api.ends_with(
             "/panel/player_api.php?username=a%2Bb&password=x%2Fy%26z&action=get_live_streams"
         ));
+    }
+    #[test]
+    fn multiple_guides() {
+        let playlist=mock(vec!["#EXTM3U\n#EXTINF:-1 tvg-id=\"first\",First\nhttp://localhost/live/1\n#EXTINF:-1 tvg-id=\"second\",Second\nhttp://localhost/live/2"]);
+        let first = mock(vec![
+            r#"<tv><programme channel="first" start="20200101000000 +0000" stop="20990101000000 +0000"><title>Game A</title></programme></tv>"#,
+        ]);
+        let second = mock(vec![
+            r#"<tv><programme channel="first" start="20200101000000 +0000" stop="20990101000000 +0000"><title>Duplicate</title></programme><programme channel="second" start="20200101000000 +0000" stop="20990101000000 +0000"><title>Game B</title></programme></tv>"#,
+        ]);
+        let s = Source {
+            m3u: playlist,
+            guide: format!("{first}\n{second}\n{first}"),
+            ..Default::default()
+        };
+        let (c, msg) = s.load().unwrap();
+        assert_eq!(c[0].now, "Game A");
+        assert_eq!(c[0].programs.len(), 1);
+        assert_eq!(c[1].now, "Game B");
+        assert!(msg.contains("2/2 guides"));
+        assert!(Source::restore(s.seal().unwrap()).unwrap() == s);
     }
     #[test]
     fn denied() {

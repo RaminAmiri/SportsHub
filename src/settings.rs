@@ -183,6 +183,27 @@ impl App {
                     }
                     divider(ui);
                     ui.strong("Live buffer");
+                    let before = self.buffer_seconds;
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("Target duration");
+                        ComboBox::from_id_salt("buffer-duration")
+                            .selected_text(format!("{} seconds", self.buffer_seconds))
+                            .show_ui(ui, |ui| {
+                                for n in [5, 10, 15, 20, 30, 45, 60, 90, 120] {
+                                    ui.selectable_value(
+                                        &mut self.buffer_seconds,
+                                        n,
+                                        format!("{n} seconds"),
+                                    );
+                                }
+                            });
+                    });
+                    if before != self.buffer_seconds {
+                        if let Some(p) = &self.player {
+                            p.configure_buffer(self.buffer_seconds);
+                        }
+                        self.save_config();
+                    }
                     if let Some((p, start, end, now)) = self
                         .player
                         .as_ref()
@@ -232,19 +253,7 @@ impl App {
                         });
                 }
                 Section::Iptv => self.iptv_settings(ui),
-                Section::Appearance => {
-                    self.themes(ui);
-                    divider(ui);
-                    ui.strong("Window size");
-                    ui.weak("SportsHub remembers the size and position of your window.");
-                    if ui.button("Restore default size").clicked() {
-                        ui.ctx()
-                            .send_viewport_cmd(ViewportCommand::Maximized(false));
-                        ui.ctx().send_viewport_cmd(ViewportCommand::InnerSize(
-                            vec2(1250., 790.) / ui.ctx().zoom_factor(),
-                        ));
-                    }
-                }
+                Section::Appearance => self.themes(ui),
                 Section::About => {
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(Vec2::splat(56.), Sense::hover());
@@ -294,4 +303,202 @@ fn setting_row(ui: &mut Ui, title: &str, detail: &str, control: impl FnOnce(&mut
         });
         ui.with_layout(Layout::right_to_left(Align::Center), control);
     });
+}
+
+fn input(ui: &mut Ui, label: &str, value: &mut String, hint: &str, secret: bool) {
+    ui.label(label);
+    ui.add(
+        TextEdit::singleline(value)
+            .hint_text(hint)
+            .password(secret)
+            .desired_width(f32::INFINITY)
+            .margin(vec2(10., 8.)),
+    );
+}
+const SYNC: &[(u64, &str)] = &[
+    (0, "Manual only"),
+    (15, "15 minutes"),
+    (30, "30 minutes"),
+    (60, "1 hour"),
+    (180, "3 hours"),
+    (360, "6 hours"),
+    (720, "12 hours"),
+    (1440, "24 hours"),
+];
+impl App {
+    fn iptv_settings(&mut self, ui: &mut Ui) {
+        ui.set_max_width(ui.available_width().min(740.));
+        ui.spacing_mut().item_spacing.y = 7.;
+        let accent = self.accent();
+        if self.source.configured() {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    accent,
+                    if self.source.xtream {
+                        "Xtream Codes"
+                    } else {
+                        "M3U playlist"
+                    },
+                );
+                ui.label(format!("{} channels", self.channels.len()));
+                ui.weak(&self.guide_status);
+            });
+            if !self.account.is_empty() {
+                ui.small(&self.account);
+            }
+            ui.separator();
+        }
+        ui.add_enabled_ui(!self.loading, |ui| {
+            let draft = &mut self.draft;
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(&mut draft.xtream, true, "Xtream Codes");
+                ui.selectable_value(&mut draft.xtream, false, "M3U playlist");
+            });
+            if draft.xtream {
+                input(
+                    ui,
+                    "Server URL",
+                    &mut draft.server,
+                    "https://provider.example:8443",
+                    false,
+                );
+                if ui.available_width() < 460. {
+                    input(ui, "Username", &mut draft.username, "Username", false);
+                    input(
+                        ui,
+                        "Password",
+                        &mut draft.password,
+                        "Password",
+                        !self.reveal,
+                    );
+                } else {
+                    ui.columns(2, |col| {
+                        input(
+                            &mut col[0],
+                            "Username",
+                            &mut draft.username,
+                            "Username",
+                            false,
+                        );
+                        input(
+                            &mut col[1],
+                            "Password",
+                            &mut draft.password,
+                            "Password",
+                            !self.reveal,
+                        );
+                    });
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Stream format");
+                    ui.selectable_value(&mut draft.hls, false, "MPEG-TS");
+                    ui.selectable_value(&mut draft.hls, true, "HLS");
+                });
+            } else {
+                input(
+                    ui,
+                    "Playlist URL or file",
+                    &mut draft.m3u,
+                    "https://… or local .m3u file",
+                    !self.reveal,
+                );
+            }
+            ui.checkbox(&mut self.reveal, "Show password and private URLs");
+            divider(ui);
+            let auto = draft.xtream;
+            let rows = &mut self.guide_rows[usize::from(auto)];
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Program guides").strong().size(16.));
+                if ui.button("+ Add EPG").clicked() {
+                    rows.push(String::new());
+                }
+            });
+            if rows.is_empty() {
+                ui.weak(if auto {
+                    "Using the provider’s guide. Add XMLTV sources to replace it."
+                } else {
+                    "Add an XMLTV URL or a local guide file."
+                });
+            } else {
+                ui.weak("The first guide takes priority. Other guides fill gaps.");
+            }
+            let mut remove = None;
+            for (i, row) in rows.iter_mut().enumerate() {
+                ui.push_id(("guide", auto, i), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.weak(format!("{:02}", i + 1));
+                        ui.add(
+                            TextEdit::singleline(row)
+                                .password(!self.reveal)
+                                .desired_width((ui.available_width() - 100.).max(70.))
+                                .margin(vec2(9., 7.))
+                                .hint_text("XMLTV URL or file path"),
+                        );
+                        if ui.button("Remove").clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                });
+            }
+            if let Some(i) = remove {
+                rows.remove(i);
+            }
+        });
+        ui.add_space(6.);
+        let before = self.refresh_minutes;
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Automatic refresh");
+            ComboBox::from_id_salt("sync-interval")
+                .width(145.)
+                .selected_text(SYNC.iter().find(|x| x.0 == before).unwrap().1)
+                .show_ui(ui, |ui| {
+                    for &(value, label) in SYNC {
+                        ui.selectable_value(&mut self.refresh_minutes, value, label);
+                    }
+                });
+        });
+        if self.refresh_minutes != before {
+            self.next_sync = Instant::now() + Duration::from_secs(self.refresh_minutes * 60);
+            self.guide_status.clear();
+            self.save_config();
+        }
+        divider(ui);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(
+                    !self.loading,
+                    Button::new(RichText::new("Connect & save").strong().color(self.base()))
+                        .fill(accent)
+                        .corner_radius(7),
+                )
+                .clicked()
+            {
+                self.reveal = false;
+                // Retain the encrypted single-guide profile format with one XMLTV location per line.
+                let [playlist, xtream] = self.guide_rows.each_ref().map(|rows| {
+                    rows.iter()
+                        .map(|s| s.trim())
+                        .filter(|v| !v.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                });
+                self.draft.guide = playlist;
+                self.draft.custom = xtream;
+                self.connect(self.draft.clone());
+            }
+            if self.source.configured()
+                && ui
+                    .add_enabled(!self.loading, Button::new("Refresh now"))
+                    .clicked()
+            {
+                self.sources();
+            }
+            if self.loading {
+                ui.spinner();
+            }
+        });
+        if !self.feedback.is_empty() {
+            ui.label(&self.feedback);
+        }
+    }
 }

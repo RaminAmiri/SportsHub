@@ -15,6 +15,7 @@ pub struct Selection {
 
     pub dirty: bool,
     query: String,
+    football: bool,
     selected_only: bool,
     pub(super) region: String,
     country: String,
@@ -73,6 +74,7 @@ impl Selection {
 
             dirty: false,
             query: String::new(),
+            football: false,
             selected_only: false,
             region: String::new(),
             country: String::new(),
@@ -96,85 +98,152 @@ impl Selection {
             }
         }
     }
-    fn controls(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Sports");
-            if ui.small_button("Restore defaults").clicked() {
-                self.enabled = defaults();
-                self.query.clear();
-                self.region.clear();
-                self.country.clear();
-                self.selected_only = false;
-            }
-        });
-        let cols = if ui.available_width() > 790. {
-            3
-        } else if ui.available_width() > 490. {
-            2
-        } else {
-            1
-        };
-        Grid::new("other-sports")
-            .num_columns(cols)
-            .spacing([14., 9.])
-            .show(ui, |ui| {
-                for (i, &(sport, id)) in SPORTS.iter().enumerate() {
-                    self.check(ui, id, &format!("{sport}  ·  {}", LEAGUES[id].0));
-                    if (i + 1) % cols == 0 {
-                        ui.end_row()
-                    }
-                }
-            });
-        ui.add_space(8.);
-        ui.separator();
-        ui.add_space(4.);
-        let n = FOOTBALL
-            .iter()
-            .filter(|row| self.enabled.contains(&row.0))
-            .count();
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Football");
-            ui.weak(format!("{n} of {} selected", FOOTBALL.len()));
-            ui.checkbox(&mut self.selected_only, "Selected only");
-        });
+    fn controls(&mut self, ui: &mut Ui, accent: Color32) {
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 TextEdit::singleline(&mut self.query)
-                    .hint_text("Search leagues or countries")
-                    .desired_width(225.),
+                    .hint_text("Search sports, leagues or countries")
+                    .desired_width(255.)
+                    .margin(vec2(10., 7.)),
             );
-            if (!self.query.is_empty() || !self.region.is_empty() || self.selected_only)
-                && ui.button("Reset filters").clicked()
-            {
-                self.query.clear();
+            ui.checkbox(&mut self.selected_only, "Selected only");
+            if ui.button("Restore defaults").clicked() {
+                self.enabled = defaults();
                 self.region.clear();
                 self.country.clear();
+                self.query.clear();
                 self.selected_only = false;
+                self.football = false;
             }
         });
         let q = self.query.trim().to_lowercase();
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .selectable_label(self.region.is_empty(), "All continents")
-                .clicked()
-            {
-                self.region.clear();
-                self.country.clear();
-            }
-            if !self.region.is_empty() {
-                ui.weak("›");
-                if ui
-                    .selectable_label(self.country.is_empty(), &self.region)
-                    .clicked()
-                {
+        let flat = !q.is_empty() || self.selected_only;
+        if flat || self.football || !self.region.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                if ui.link("All sports").clicked() {
+                    self.region.clear();
                     self.country.clear();
+                    self.football = false;
+                    self.query.clear();
+                    self.selected_only = false;
+                }
+                if self.football || !self.region.is_empty() {
+                    ui.weak("›");
+                    if ui.link("Football").clicked() {
+                        self.football = true;
+                        self.region.clear();
+                        self.country.clear();
+                        self.query.clear();
+                    }
+                }
+                if !self.region.is_empty() {
+                    ui.weak("›");
+                    if ui.link(&self.region).clicked() {
+                        self.country.clear();
+                    }
+                }
+                if !self.country.is_empty() {
+                    ui.weak("›");
+                    ui.strong(&self.country);
+                }
+            });
+        }
+        let mut others = 0;
+        if !self.football && self.region.is_empty() {
+            ui.add_space(4.);
+            for (sport, id) in
+                std::iter::once(("Football", None)).chain(SPORTS.iter().map(|&(n, i)| (n, Some(i))))
+            {
+                let subtitle = if let Some(i) = id {
+                    if (self.selected_only && !self.enabled.contains(&i))
+                        || !format!("{} {} {}", sport, LEAGUES[i].0, LEAGUES[i].1)
+                            .to_lowercase()
+                            .contains(&q)
+                    {
+                        continue;
+                    }
+                    others += 1;
+                    LEAGUES[i].0.to_string()
+                } else {
+                    if flat {
+                        continue;
+                    }
+                    let count = FOOTBALL
+                        .iter()
+                        .filter(|row| self.enabled.contains(&row.0))
+                        .count();
+                    format!("{count} of {} competitions", FOOTBALL.len())
+                };
+                let (r, hit) =
+                    ui.allocate_exact_size(vec2(ui.available_width() - 10., 54.), Sense::click());
+                let p = ui.painter();
+                let enabled = id.is_some_and(|i| self.enabled.contains(&i));
+                if hit.hovered() {
+                    p.rect_filled(r, 7, Color32::from_white_alpha(12));
+                }
+                p.hline(
+                    r.x_range(),
+                    r.bottom() + 3.,
+                    Stroke::new(1_f32, Color32::from_white_alpha(16)),
+                );
+                let left = r.left_center() + vec2(10., 0.);
+                p.text(
+                    left - vec2(0., 10.),
+                    Align2::LEFT_CENTER,
+                    sport,
+                    FontId::new(16., FontFamily::Name("Display".into())),
+                    Color32::WHITE,
+                );
+                p.text(
+                    left + vec2(0., 11.),
+                    Align2::LEFT_CENTER,
+                    subtitle,
+                    FontId::proportional(13.),
+                    Color32::from_gray(172),
+                );
+                let at = r.right_center() - vec2(32., 0.);
+                if id.is_none() {
+                    p.text(
+                        at,
+                        Align2::CENTER_CENTER,
+                        "›",
+                        FontId::proportional(27.),
+                        accent,
+                    );
+                } else {
+                    p.rect_filled(
+                        Rect::from_center_size(at, vec2(38., 22.)),
+                        11,
+                        if enabled {
+                            accent
+                        } else {
+                            Color32::from_gray(74)
+                        },
+                    );
+                    p.circle_filled(
+                        at + vec2(if enabled { 8. } else { -8. }, 0.),
+                        8.,
+                        if enabled {
+                            Color32::from_gray(20)
+                        } else {
+                            Color32::WHITE
+                        },
+                    );
+                }
+                if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    if let Some(i) = id {
+                        if !self.enabled.remove(&i) {
+                            self.enabled.insert(i);
+                        }
+                    } else {
+                        self.football = true;
+                    }
                 }
             }
-            if !self.country.is_empty() {
-                ui.weak("›");
-                ui.strong(&self.country);
+            if !flat {
+                return;
             }
-        });
+        }
         let rows: Vec<_> = FOOTBALL
             .iter()
             .filter(|&&(i, _, group, _, name)| {
@@ -184,7 +253,7 @@ impl Selection {
                     && (self.country.is_empty() || self.country == country)
                     && (q.is_empty()
                         || format!(
-                            "{} {} {} {} {}",
+                            "football soccer {} {} {} {} {}",
                             LEAGUES[i].0, name, group, region, LEAGUES[i].1
                         )
                         .to_lowercase()
@@ -215,13 +284,13 @@ impl Selection {
             ui.separator();
             for name in names {
                 let (selected, total) = groups[name];
-                let width = ui.available_width().min(480.);
-                let (r, hit) = ui.allocate_exact_size(vec2(width, 34.), Sense::click());
+                let width = ui.available_width() - 10.;
+                let (r, hit) = ui.allocate_exact_size(vec2(width, 42.), Sense::click());
                 let p = ui.painter();
                 p.rect_filled(
                     r,
                     6,
-                    Color32::from_white_alpha(if hit.hovered() { 23 } else { 8 }),
+                    Color32::from_white_alpha(if hit.hovered() { 20 } else { 6 }),
                 );
                 p.text(
                     r.left_center() + vec2(11., 0.),
@@ -248,11 +317,13 @@ impl Selection {
             return;
         }
         if rows.is_empty() {
-            ui.weak("No matching leagues");
+            if others == 0 {
+                ui.weak("No matching leagues");
+            }
             return;
         }
         ui.horizontal_wrapped(|ui| {
-            ui.weak(format!("{} shown", rows.len()));
+            ui.strong(format!("Football · {}", rows.len()));
             if ui.small_button("Select shown").clicked() {
                 self.enabled.extend(rows.iter().map(|r| r.0));
             }
@@ -273,14 +344,16 @@ impl Selection {
 }
 impl App {
     pub fn sport_settings(&mut self, ui: &mut Ui) {
+        let accent = self.accent();
         let old = self.selection.enabled.clone();
         ScrollArea::vertical()
             .id_salt((
                 "sports-preferences",
+                self.selection.football,
                 &self.selection.region,
                 &self.selection.country,
             ))
-            .show(ui, |ui| self.selection.controls(ui));
+            .show(ui, |ui| self.selection.controls(ui, accent));
         if self.selection.enabled != old {
             if self
                 .filter

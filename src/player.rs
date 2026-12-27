@@ -56,7 +56,7 @@ impl Player {
                 ("demuxer-seekable-cache", "yes"),
                 ("demuxer-max-back-bytes", "96MiB"),
                 ("demuxer-max-bytes", "24MiB"),
-                ("cache-secs", "12"),
+                ("cache-secs", "20"),
                 ("sub-auto", "no"),
                 ("network-timeout", "9"),
                 ("audio-display", "no"),
@@ -201,6 +201,12 @@ impl Player {
         }
     }
 
+    pub fn configure_buffer(&self, seconds: u64) {
+        // Allow room for high bitrate streams while bounding the read-ahead cache.
+        let bytes = (seconds * 2).clamp(24, 240) * 1024 * 1024;
+        self.send(&["set", "demuxer-max-bytes", &bytes.to_string()]);
+        self.send(&["set", "cache-secs", &seconds.to_string()]);
+    }
     pub fn range(&self) -> Option<(f64, f64)> {
         let state: serde_json::Value =
             serde_json::from_str(&self.property("demuxer-cache-state")?).ok()?;

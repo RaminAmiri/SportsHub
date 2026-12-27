@@ -339,15 +339,35 @@ impl App {
             ) {
                 p.send(&["cycle", "mute"]);
             }
-            if r.width() > 760. {
+            if r.width() > 560. {
                 let mut vol = p.number("volume").unwrap_or(100.) as f32;
-                bar.spacing_mut().slider_width = 82.;
-                if bar
-                    .add(Slider::new(&mut vol, 0.0..=100.).show_value(false))
-                    .changed()
-                {
+                let (rect, hit) = bar.allocate_exact_size(vec2(98., 30.), Sense::click_and_drag());
+                let track = rect.shrink2(vec2(7., 13.));
+                if let Some(pt) = hit.interact_pointer_pos() {
+                    vol = ((pt.x - track.left()) / track.width()).clamp(0., 1.) * 100.;
                     p.send(&["set", "volume", &vol.round().to_string()]);
                 }
+                let thumb = pos2(
+                    track.left() + track.width() * (vol / 100.).clamp(0., 1.),
+                    track.center().y,
+                );
+                let paint = bar.painter();
+                paint.rect_filled(track, 2, Color32::from_white_alpha(105));
+                paint.line_segment(
+                    [track.left_center(), thumb],
+                    Stroke::new(4_f32, Color32::WHITE),
+                );
+                paint.circle_filled(
+                    thumb,
+                    if hit.hovered() || hit.dragged() {
+                        7.
+                    } else {
+                        5.5
+                    },
+                    Color32::WHITE,
+                );
+                hit.on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(format!("{vol:.0}%"));
             }
         }
         if bar.available_width() > side * 3. + 120. && !self.live.exhausted {

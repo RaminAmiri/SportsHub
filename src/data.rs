@@ -392,7 +392,23 @@ pub fn guide(xml: &[u8], channels: &mut [Channel]) -> bool {
     }
     for c in channels.iter_mut() {
         if let Some(v) = slots.get(&c.id) {
-            c.programs = v.clone()
+            // The earlier guide owns overlapping slots. Later guides fill gaps.
+            if c.programs.is_empty() {
+                c.programs.clone_from(v);
+            } else if !v.is_empty() {
+                let mut next = 0;
+                let mut gaps = Vec::new();
+                for item in v {
+                    while next < c.programs.len() && c.programs[next].1 <= item.0 {
+                        next += 1;
+                    }
+                    if next == c.programs.len() || c.programs[next].0 >= item.1 {
+                        gaps.push(item.clone());
+                    }
+                }
+                c.programs.extend(gaps);
+                c.programs.sort_by_key(|s| s.0);
+            }
         }
     }
     advance(channels, now);

@@ -4,6 +4,12 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.23.0
+
+IPTV & guide lets you set the refresh interval or disable scheduled refreshes. SportsHub still checks the provider at startup. Use Add EPG for each XMLTV URL or file and Connect & save to apply changes. With Xtream, leave the list blank for the automatic provider guide. Custom guides replace that guide. Earlier sources take priority where program times overlap.
+
+Playback has a saved buffer target of 5–120 seconds, initially 20 seconds. Actual buffering depends on the stream and cache limits. Appearance contains themes only. Open Sports & leagues to browse every sport together and select Football to explore continents, countries and competitions.
+
 ## Version 0.22.0
 
 Back stops the stream and returns to Matches. The bottom mini-player has been removed. Choose picture in picture to keep watching while browsing. Closing the floating player stops playback. The return button restores the player.

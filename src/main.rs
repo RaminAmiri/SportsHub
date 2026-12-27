@@ -192,6 +192,7 @@ struct App {
     channels: Vec<Channel>,
     source: Source,
     draft: Source,
+    guide_rows: [Vec<String>; 2],
     feedback: String,
     reveal: bool,
     search: String,
@@ -212,6 +213,8 @@ struct App {
     last: Instant,
     loading: bool,
     next_sync: Instant,
+    refresh_minutes: u64,
+    buffer_seconds: u64,
     guide_tick: Instant,
     sync_failures: u32,
     guide_status: String,
@@ -299,6 +302,8 @@ impl App {
             waiting: HashSet::new(),
             channels: vec![],
             draft: source.clone(),
+            guide_rows: [&source.guide, &source.custom]
+                .map(|v| v.lines().map(str::to_owned).collect()),
             source,
             feedback: String::new(),
             reveal: false,
@@ -322,7 +327,15 @@ impl App {
             start: Instant::now(),
             last: Instant::now(),
             loading: false,
-            next_sync: Instant::now() + Duration::from_secs(10800),
+            next_sync: Instant::now(),
+            refresh_minutes: p["refresh_minutes"]
+                .as_u64()
+                .filter(|v| [0, 15, 30, 60, 180, 360, 720, 1440].contains(v))
+                .unwrap_or(180),
+            buffer_seconds: p["buffer_seconds"]
+                .as_u64()
+                .filter(|v| [5, 10, 15, 20, 30, 45, 60, 90, 120].contains(v))
+                .unwrap_or(20),
             guide_tick: Instant::now(),
             sync_failures: 0,
             guide_status: String::new(),
@@ -417,6 +430,9 @@ impl App {
         if std::env::args().any(|a| a == "--iptv-test") {
             app.page = Page::Settings;
             app.section = Section::Iptv;
+            if std::env::args().any(|a| a == "--guides-test") {
+                app.guide_rows[1] = vec![String::new(); 3];
+            }
         }
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--league-test") {
@@ -432,7 +448,7 @@ impl App {
         app
     }
     fn save_config(&mut self) {
-        let mut v = json!({"hardware":self.hardware,"competitions":self.selection.saved(),"theme":self.theme,"hide":self.hide,"teams":self.fav,"pins":self.pins});
+        let mut v = json!({"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"competitions":self.selection.saved(),"theme":self.theme,"hide":self.hide,"teams":self.fav,"pins":self.pins});
         if !dir().join("sources.bin").exists() && self.source.configured() {
             let old = read_json(dir().join("preferences.json"));
             if old["playlist"].is_string() {
@@ -672,7 +688,9 @@ impl App {
                             .map(|ch| (ch.id.as_str(), ch))
                             .collect();
                         for ch in &mut c {
-                            if let Some(old) = prior.get(ch.id.as_str()) {
+                            if let Some(old) =
+                                prior.get(ch.id.as_str()).filter(|_| ch.programs.is_empty())
+                            {
                                 ch.programs = old.programs.clone()
                             }
                         }
@@ -688,16 +706,15 @@ impl App {
                         let delay = if retry {
                             30u64 << (self.sync_failures - 1)
                         } else {
-                            10800
+                            self.refresh_minutes * 60
                         };
                         self.next_sync = Instant::now() + Duration::from_secs(delay);
-                        self.guide_status = if retry {
+                        self.guide_status = if retry && self.refresh_minutes == 0 {
+                            "Sync failed · Retry manually".into()
+                        } else if retry {
                             format!("Retry scheduled in {} seconds", delay)
                         } else {
-                            format!(
-                                "Last sync {} · automatic refresh every 3 hours",
-                                Local::now().format("%H:%M")
-                            )
+                            format!("Last sync {}", Local::now().format("%H:%M"))
                         };
                     }
 
@@ -749,7 +766,11 @@ impl App {
             advance(&mut self.channels, Local::now().timestamp());
             self.guide_tick = Instant::now();
         }
-        if self.source.configured() && !self.loading && Instant::now() >= self.next_sync {
+        if self.refresh_minutes > 0
+            && self.source.configured()
+            && !self.loading
+            && Instant::now() >= self.next_sync
+        {
             self.sources()
         }
         if self.last.elapsed().as_secs() > 90 && !self.busy && !self.selection.dirty {
@@ -1210,66 +1231,6 @@ impl App {
                     }
                 }
             });
-    }
-    fn iptv_settings(&mut self, ui: &mut Ui) {
-        glass::glass().fill(self.paper().gamma_multiply(0.87)).inner_margin(if ui.available_width()<500.{12}else{22}).show(ui,|ui|{
-                ui.set_width(ui.available_width().min(850.));
-                ui.add_enabled_ui(!self.loading,|ui|{
-                    ui.horizontal_wrapped(|ui|{
-                        ui.selectable_value(&mut self.draft.xtream,true,"Xtream Codes");
-                        ui.selectable_value(&mut self.draft.xtream,false,"M3U playlist");
-                    });
-                    ui.separator();
-                    let field=|ui:&mut Ui,label:&str,s:&mut String,hint:&str,secret:bool|{
-                        ui.strong(label);
-                        ui.add(TextEdit::singleline(s).hint_text(hint).password(secret).desired_width(f32::INFINITY).margin(vec2(10.,8.)));
-                    };
-                    let d=&mut self.draft;
-                    if d.xtream{
-                        field(ui,"Server URL",&mut d.server,"https://provider.example:8443",false);
-                        if d.server.trim().starts_with("http://"){ui.colored_label(Color32::from_rgb(206,79,52),"HTTP sends your login without encryption. Use HTTPS if available.");}
-                        if ui.available_width()<430.{
- field(ui,"Username",&mut d.username,"Provider username",false);
- field(ui,"Password",&mut d.password,"Provider password",!self.reveal);
- }else{ui.columns(2,|cols|{
-                            field(&mut cols[0],"Username",&mut d.username,"Provider username",false);
-                            field(&mut cols[1],"Password",&mut d.password,"Provider password",!self.reveal);
-                        });}
-                        ui.horizontal_wrapped(|ui|{
-                            ui.label("Stream format");
-                            ui.selectable_value(&mut d.hls,false,"MPEG-TS");
-                            ui.selectable_value(&mut d.hls,true,"HLS");
-                        });
-                        field(ui,"Custom XMLTV guide (optional)",&mut d.custom,"Leave blank for your provider’s automatic guide",!self.reveal);
-                    }else{
-                        field(ui,"M3U playlist URL or file path",&mut d.m3u,"https://… or local .m3u file",!self.reveal);
-                        field(ui,"XMLTV guide (optional)",&mut d.guide,"https://… or local .xml file",!self.reveal);
-                    }
-                    ui.checkbox(&mut self.reveal,"Show password and private URLs");
-                    ui.small("Saved sources are protected by your Windows account. Only one source is active at a time.");
-                    if ui.add(Button::new(RichText::new("Connect & save").strong().color(self.paper())).fill(self.accent()).corner_radius(7)).clicked(){
-                        self.reveal=false;self.connect(self.draft.clone());
-                    }
-                });
-                if self.loading{ui.spinner();}
-                if !self.feedback.is_empty(){ui.colored_label(self.accent(),&self.feedback);}
-            });
-        if self.source.configured() {
-            ui.small(&self.guide_status);
-            ui.label(&self.account);
-            if ui.button("Reconnect").clicked() {
-                self.sources()
-            }
-            ui.label(format!(
-                "Active source   ·   {}   ·   {} channels",
-                if self.source.xtream {
-                    "Xtream Codes"
-                } else {
-                    "M3U playlist"
-                },
-                self.channels.len()
-            ));
-        }
     }
 }
 

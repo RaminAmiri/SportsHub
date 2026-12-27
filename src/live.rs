@@ -73,6 +73,7 @@ impl App {
             return;
         };
         self.playing = c.name.clone();
+        p.configure_buffer(self.buffer_seconds);
         p.send(&[
             "set",
             "hwdec",
