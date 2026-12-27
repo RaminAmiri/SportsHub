@@ -2,6 +2,7 @@
 mod provider;
 use provider::Source;
 mod data;
+mod matchday;
 mod player;
 mod selection;
 mod sports;
@@ -149,7 +150,7 @@ enum Msg {
     Scores(u64, Vec<Game>),
     Done(u64, usize),
     Table(usize, Value),
-    Stats(String, Value),
+
     Profile(String, Value, Vec<Game>),
     Account(Source, String),
     Channels(Source, Vec<Channel>, String),
@@ -173,9 +174,6 @@ struct App {
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     games: Vec<Game>,
-    stats: Value,
-    summary_request: Option<(String, Instant)>,
-    tab: sports::Tab,
     profile: Option<sports::Profile>,
     started: Instant,
     table: Value,
@@ -280,9 +278,6 @@ impl App {
             tx,
             rx,
             games: vec![],
-            stats: Value::Null,
-            summary_request: None,
-            tab: Default::default(),
             profile: None,
             started: Instant::now(),
             table: Value::Null,
@@ -638,17 +633,6 @@ impl App {
                         p.games = games;
                     }
                 }
-                Msg::Stats(id, v) => {
-                    if self
-                        .dialog
-                        .as_ref()
-                        .is_some_and(|(g, _)| format!("{}:{}", g.l, g.id) == id)
-                    {
-                        if self.stats.is_null() || v.get("header").is_some() {
-                            self.stats = v
-                        }
-                    }
-                }
                 Msg::Scores(n, v) if n == self.seq => self.merge(v, ctx),
                 Msg::Done(n, bad) if n == self.seq => {
                     self.busy = false;
@@ -675,6 +659,7 @@ impl App {
                 Msg::Cached(src, channels) => {
                     if src == self.source && self.channels.is_empty() {
                         self.channels = channels;
+                        self.update_watch();
                         self.guide_status = "Saved guide · refreshing".into();
                     }
                 }
@@ -739,6 +724,7 @@ impl App {
                             }
                         }
                         self.channels = c;
+                        self.update_watch();
                     }
                     self.feedback = s;
                 }
@@ -851,147 +837,11 @@ impl App {
         hits.sort_by_key(|x| -x.0);
         hits.into_iter().map(|x| x.1).collect()
     }
-    fn open(&mut self, g: &Game, menu: bool) {
-        self.search.clear();
-        let hits = self.matches(g);
-        if !menu && g.action(!hits.is_empty()) == 2 {
-            self.play(hits[0], &hits);
-            return;
-        }
-        self.stats = Value::Null;
-        self.summary_request = None;
-        self.tab = Default::default();
-        self.dialog = Some((g.clone(), menu || g.action(false) != 0));
-    }
-
-    fn fixture_row(&mut self, ui: &mut Ui, g: &Game) {
-        let w = ui.available_width();
-        let narrow = w < 540.;
-        let (r, _) = ui.allocate_exact_size(vec2(w, 96.), Sense::hover());
-        if !ui.is_rect_visible(r) {
-            return;
-        }
-        let p = ui.painter().clone();
-        p.rect_filled(r, 7, self.paper());
-        let logo_size = if narrow { 32. } else { 60. };
-        let badge = if narrow { 24. } else { 34. };
-        let league = if narrow {
-            r.left_top() + vec2(18., 16.)
-        } else {
-            r.left_center() + vec2(26., 0.)
-        };
-        if let Some(url) = self.leagues.get(&g.l).cloned() {
-            self.artwork(ui, &url, Rect::from_center_size(league, Vec2::splat(badge)));
-        }
-        let label = LEAGUES[g.l].0;
-        let font = FontId::proportional(13.);
-        let limit = if narrow {
-            w - 142.
-        } else {
-            (w * 0.17).min(164.)
-        };
-        let galley = p.layout(label.into(), font, Color32::from_gray(185), limit.max(78.));
-        p.galley(
-            league + vec2(badge / 2. + 7., -galley.size().y / 2.),
-            galley,
-            Color32::WHITE,
-        );
-        let live = g.state == 1;
-        let status = if live {
-            if self.hide || g.status.is_empty() {
-                "Live".into()
-            } else {
-                g.status.clone()
-            }
-        } else if g.state == 2 {
-            "Final".into()
-        } else {
-            g.start.format("%a %d %b").to_string()
-        };
-        let score = g.score(self.hide);
-        let left = if narrow {
-            r.left() + 12.
-        } else {
-            r.left() + limit + 68.
-        };
-        let x = if narrow {
-            r.right() - 57.
-        } else {
-            (left + r.right()) / 2.
-        };
-        let half = if score.len() > 10 { 74. } else { 53. };
-        let y = r.center().y;
-        let color = if live { self.accent() } else { Color32::WHITE };
-        p.text(
-            pos2(x, if narrow { y + 13. } else { y - 10. }),
-            Align2::CENTER_CENTER,
-            &score,
-            FontId::new(
-                if score.len() > 10 { 14. } else { 19. },
-                FontFamily::Name("Display".into()),
-            ),
-            color,
-        );
-        let status_pos = if narrow {
-            pos2(x, r.top() + 16.)
-        } else {
-            pos2(x, y + 15.)
-        };
-        p.with_clip_rect(
-            ui.clip_rect()
-                .intersect(Rect::from_center_size(status_pos, vec2(half * 2., 24.))),
-        )
-        .text(
-            status_pos,
-            Align2::CENTER_CENTER,
-            status,
-            FontId::proportional(12.),
-            Color32::from_gray(183),
-        );
-        for (i, t) in [&g.a, &g.b].iter().enumerate() {
-            let dir = if i == 0 { -1. } else { 1. };
-            let at = if narrow {
-                pos2(left + 15., r.top() + 45. + i as f32 * 33.)
-            } else {
-                pos2(x + dir * (half + logo_size / 2.), y)
-            };
-            self.logo(ui, t, at, logo_size);
-            let anchor = if narrow {
-                at + vec2(23., 0.)
-            } else {
-                at + vec2(dir * (logo_size / 2. + 10.), 0.)
-            };
-            let align = if narrow || i == 1 {
-                Align2::LEFT_CENTER
-            } else {
-                Align2::RIGHT_CENTER
-            };
-            let span = if narrow {
-                x - 53. - anchor.x
-            } else {
-                x - left - half - logo_size - 16.
-            };
-            let font = FontId::proportional(17.);
-            let name = if p
-                .layout_no_wrap(t.name.clone(), font.clone(), Color32::WHITE)
-                .size()
-                .x
-                <= span
-                || t.code.is_empty()
-            {
-                &t.name
-            } else {
-                &t.code
-            };
-            let clip = align.anchor_size(anchor, vec2(span.max(16.), 24.));
-            p.with_clip_rect(clip.intersect(ui.clip_rect())).text(
-                anchor,
-                align,
-                name,
-                font,
-                Color32::WHITE,
-            );
-        }
+    fn open(&mut self, g: &Game) {
+        self.dialog = Some((
+            g.clone(),
+            g.action(true) == 2 && !self.matches(g).is_empty(),
+        ));
     }
     fn poster(&mut self, ui: &mut Ui, g: &Game, w: f32) {
         let (r, hit) = ui.allocate_exact_size(vec2(w, 136.), Sense::click());
@@ -1130,10 +980,8 @@ impl App {
             if hit.is_pointer_button_down_on() {
                 ui.ctx().request_repaint();
             }
-            if held || hit.secondary_clicked() {
-                self.open(g, true)
-            } else if hit.clicked() {
-                self.open(g, false)
+            if held || hit.secondary_clicked() || hit.clicked() {
+                self.open(g)
             }
             hit.on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text(g.title());
@@ -1173,13 +1021,6 @@ impl App {
         ui.horizontal_wrapped(|ui| {
             ui.heading(name);
             ui.weak(row.len().to_string());
-            if let Some(l) = league.filter(|l| !individual(*l)) {
-                if ui.small_button("Standings").clicked() {
-                    self.league = l;
-                    self.show_table = true;
-                    self.load_table();
-                }
-            }
         });
         let w = (ui.available_width() - 8.).clamp(222., 280.);
         ScrollArea::horizontal()
@@ -1389,6 +1230,15 @@ impl App {
                 if self.busy || self.loading {ui.spinner();}
                 ui.weak(&self.status);
             });
+            ui.collapsing("Standings",|ui|{
+                for (l,(name,_)) in LEAGUES.iter().enumerate(){
+                    if self.selection.enabled.contains(&l) && !individual(l) && ui.button(*name).clicked(){
+                        self.league=l;
+                        self.show_table=true;
+                        self.load_table();
+                    }
+                }
+            });
             if ui.checkbox(&mut self.hide,"Hide scores").changed(){self.save_config()}
  ui.collapsing("Appearance",|ui|self.themes(ui));
             ui.add_space(8.);
@@ -1491,7 +1341,7 @@ fn round_window(ctx: &Context, frame: &eframe::Frame) {
         if v.maximized == Some(true) || v.fullscreen == Some(true) {
             0
         } else {
-            (28. * v.native_pixels_per_point.unwrap_or(1.)).round() as i32
+            (10. * v.native_pixels_per_point.unwrap_or(1.)).round() as i32
         }
     });
     let mut rect = [0; 4];
@@ -1554,7 +1404,7 @@ impl eframe::App for App {
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--mini-test") && self.dialog.is_none() {
             if let Some(g) = self.games.iter().find(|g| g.state == 1).cloned() {
-                self.dialog = Some((g, false))
+                self.open(&g)
             }
         }
         #[cfg(debug_assertions)]
@@ -1566,7 +1416,7 @@ impl eframe::App for App {
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--details-test") && self.dialog.is_none() {
             if let Some(g) = self.games.iter().find(|g| g.state == 0).cloned() {
-                self.dialog = Some((g, false))
+                self.open(&g)
             }
         }
         #[cfg(debug_assertions)]
@@ -1714,55 +1564,13 @@ impl eframe::App for App {
             self.profile_window(ctx);
             return;
         }
-        if let Some((mut g, menu)) = self.dialog.clone() {
+        if let Some((mut g, watch)) = self.dialog.clone() {
             if let Some(latest) = self.games.iter().find(|v| v.id == g.id && v.l == g.l) {
                 g = latest.clone();
             }
             let modal = Modal::new(Id::new("fixture"))
-                .frame(glass::glass().fill(self.paper()).inner_margin(18))
-                .show(ctx, |ui| {
-                    let w = (ctx.screen_rect().width() - 52.).min(755.);
-                    ui.set_width(w);
-                    ScrollArea::vertical()
-                        .min_scrolled_height((ctx.screen_rect().height() - 95.).clamp(100., 330.))
-                        .max_height(ctx.screen_rect().height() - 75.)
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.heading("Match details");
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.button("Close").clicked() {
-                                        self.dialog = None;
-                                    }
-                                });
-                            });
-                            if self.tab == sports::Tab::Overview {
-                                self.fixture_row(ui, &g);
-                                glass::glass().fill(self.base()).show(ui, |ui| {
-                                    ui.set_width(w - 26.);
-                                    ui.horizontal_wrapped(|ui| {
-                                        if !menu
-                                            && g.action(false) != 0
-                                            && ui.button("▶  Watch").clicked()
-                                        {
-                                            self.open(&g, false);
-                                        }
-                                        if !menu && ui.button("Channels").clicked() {
-                                            self.dialog = Some((g.clone(), true))
-                                        }
-                                    });
-                                });
-                            } else {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.colored_label(self.accent(), g.title());
-                                    ui.strong(g.score(self.hide));
-                                });
-                            }
-                            self.sports_tabs(ui, &g);
-                            if menu && self.tab == sports::Tab::Overview {
-                                self.channel_list(ui, Some(&g))
-                            }
-                        });
-                });
+                .frame(Frame::NONE)
+                .show(ctx, |ui| self.matchday(ui, &g, watch));
             if modal.should_close() {
                 self.dialog = None
             }

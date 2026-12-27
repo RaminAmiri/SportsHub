@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.18.0
+
+Click a fixture to see its match poster. The competition watermark and venue appear when available. Watch opens the best matching stream for live games and games later today. Standings is now under Settings → General. Restored windows use a smaller corner radius.
+
 ## Version 0.17.0
 
 My teams comes first. Live now and Later today appear only on today's page. Other dates show followed teams and league rows. Refresh matches and channels from Settings → General.

@@ -563,3 +563,18 @@ fn chooses_sharp_dark_logo() {
     assert_eq!(best_logo(&t), Some("https://test/dark"));
     assert!(best_logo(&serde_json::json!({"logo":"https://test/headshots/athlete.png"})).is_none());
 }
+#[test]
+fn poster_accepts_missing_venue() {
+    let v = serde_json::json!({"events":[{"id":"7","date":"2026-12-27T19:00Z","competitions":[{"competitors":[{},{}]}]}]});
+    let g = parse(&v, 1).remove(0);
+    assert!(g.venue.is_empty());
+    assert_eq!(g.score(false), g.start.format("%H:%M").to_string());
+}
+#[test]
+fn poster_hides_live_score_but_keeps_venue() {
+    let v = serde_json::json!({"events":[{"id":"8","date":"2026-12-27T19:00Z","competitions":[{"venue":{"fullName":"Old Trafford"},"competitors":[{"score":"2"},{"score":"0"}]}]}]});
+    let mut g = parse(&v, 1).remove(0);
+    g.state = 1;
+    assert_eq!(g.venue, "Old Trafford");
+    assert_eq!(g.score(true), "LIVE");
+}
