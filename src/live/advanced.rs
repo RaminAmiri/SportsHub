@@ -397,6 +397,7 @@ impl App {
                                     self.live.index = index;
                                 } else {
                                     self.live.fixture = None;
+                                    self.live.teams = None;
                                     self.live.queue.insert(0, c);
                                     self.live.index = 0;
                                 }

@@ -1029,7 +1029,7 @@ impl App {
             let hits = self.matches(g);
             if let Some(&i) = hits.first() {
                 self.play(i, &hits);
-                self.live.fixture = Some((LEAGUES[g.l].0.into(), g.title()));
+                self.set_match(g);
             } else if self.source.configured() {
                 self.search.clear();
                 self.show_channels = true;
@@ -1286,7 +1286,10 @@ impl App {
                             self.pins.insert(g.id.clone(), c.name.clone());
                             self.save_config()
                         }
-                        self.play(i, &hits)
+                        self.play(i, &hits);
+                        if let Some(g) = game {
+                            self.set_match(g);
+                        }
                     }
                 }
             });
@@ -1452,6 +1455,20 @@ impl eframe::App for App {
         self.configure(ctx);
         style::resize(ctx);
         self.poll(ctx);
+        #[cfg(debug_assertions)]
+        if self.playing.is_empty() && std::env::args().any(|a| a == "--intro-test") {
+            if let Some(g) = self
+                .games
+                .iter()
+                .find(|g| {
+                    !g.a.logo.is_empty() && cache(&g.a.logo).exists() && cache(&g.b.logo).exists()
+                })
+                .cloned()
+            {
+                self.playing = "Preview".into();
+                self.set_match(&g);
+            }
+        }
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--preferences-test") {
             self.page = Page::Settings

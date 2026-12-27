@@ -155,6 +155,7 @@ impl App {
         }
         let visible = now - self.live.hud.unwrap_or(now) < 2.8
             || self.paused
+            || self.live.loading()
             || self.live.exhausted
             || self.live.tools.controls
             || ctx.memory(|m| m.any_popup_open());
@@ -172,7 +173,7 @@ impl App {
             let hit = ui.interact(area, Id::new("video-hit"), Sense::click());
             if hit.double_clicked() {
                 self.display_mode(&ctx, !self.live.fullscreen)
-            } else if hit.clicked() && visible {
+            } else if hit.clicked() && visible && !self.live.loading() {
                 if let Some(p) = &self.player {
                     p.send(&["cycle", "pause"]);
                 }
@@ -209,6 +210,14 @@ impl App {
             if button(&mut head, Icon::Back, "Back · Stop playback", side) {
                 self.display_mode(&ctx, false);
                 self.stop_video();
+                return;
+            }
+            if self.live.loading() {
+                head.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if button(ui, Icon::Options, "Playback controls", side) {
+                        self.live.tools.controls = !self.live.tools.controls;
+                    }
+                });
                 return;
             }
             head.add_space(if compact { 2. } else { 7. });

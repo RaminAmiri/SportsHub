@@ -1,6 +1,7 @@
 use super::*;
 mod advanced;
 mod cinema;
+mod intro;
 
 #[derive(Default)]
 pub(super) struct Live {
@@ -9,6 +10,7 @@ pub(super) struct Live {
     retries: u8,
     progress: Option<f64>,
     texture: Option<TextureHandle>,
+    teams: Option<std::sync::Arc<[Team; 2]>>,
     pub(super) fixture: Option<(String, String)>,
     pub(super) fullscreen: bool,
     exhausted: bool,
@@ -136,6 +138,10 @@ impl App {
             return;
         }
 
+        // Skip the video copy while the opening graphic covers the player.
+        if self.live.progress.is_none() && !self.live.tools.pip {
+            return;
+        }
         let width =
             ((ctx.screen_rect().width() * ctx.pixels_per_point()) as usize).clamp(320, 1920) / 32
                 * 32;
@@ -160,6 +166,10 @@ impl App {
     pub(super) fn video(&mut self, ui: &mut Ui) {
         let r = ui.available_rect_before_wrap();
         ui.painter().rect_filled(r, 12., Color32::BLACK);
+        if self.live.loading() {
+            self.match_intro(ui, r);
+            return;
+        }
         if let Some(t) = &self.live.texture {
             let size = t.size_vec2();
             let rect = Rect::from_center_size(
@@ -173,17 +183,11 @@ impl App {
                 Color32::WHITE,
             );
         }
-        if self.live.exhausted || self.live.progress.is_none() {
+        if self.live.exhausted {
             ui.painter().text(
                 r.center(),
                 Align2::CENTER_CENTER,
-                if self.live.exhausted {
-                    "Stream unavailable · Retry or choose another source"
-                } else if self.live.retries > 0 {
-                    "Reconnecting…"
-                } else {
-                    "Connecting…"
-                },
+                "Stream unavailable · Retry or choose another source",
                 FontId::proportional(18.),
                 M,
             );
