@@ -195,6 +195,7 @@ pub struct Channel {
     pub url: String,
     pub group: String,
     pub now: String,
+    pub programs: Vec<(i64, i64, String)>,
 }
 pub fn playlist(s: &str) -> Vec<Channel> {
     let mut channels = vec![];
@@ -224,13 +225,45 @@ pub fn playlist(s: &str) -> Vec<Channel> {
     }
     channels
 }
-pub fn guide(xml: &[u8], channels: &mut [Channel]) {
+pub fn advance(channels: &mut [Channel], now: i64) {
+    for c in channels {
+        let title = c
+            .programs
+            .iter()
+            .find(|(a, b, _)| *a <= now && now < *b)
+            .map(|s| s.2.as_str())
+            .unwrap_or_default();
+        if c.now != title {
+            c.now = title.to_owned()
+        }
+    }
+}
+pub fn guide(xml: &[u8], channels: &mut [Channel]) -> bool {
     use quick_xml::{events::Event, Reader};
+    let mut plain = Vec::new();
+    let xml = if xml.starts_with(&[31, 139]) {
+        if flate2::read::GzDecoder::new(xml)
+            .take(160000001)
+            .read_to_end(&mut plain)
+            .is_err()
+            || plain.len() > 160000000
+        {
+            return false;
+        }
+        &plain[..]
+    } else {
+        xml
+    };
     let mut reader = Reader::from_reader(xml);
     let mut active = None;
     let mut title = false;
-    let mut now = std::collections::HashMap::new();
-    let time = chrono::Utc::now();
+    let mut valid = false;
+    let mut slots: std::collections::HashMap<String, Vec<(i64, i64, String)>> = channels
+        .iter()
+        .filter(|c| !c.id.is_empty())
+        .map(|c| (c.id.clone(), vec![]))
+        .collect();
+    let now = chrono::Utc::now().timestamp();
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) if e.name().as_ref() == b"programme" => {
@@ -240,30 +273,81 @@ pub fn guide(xml: &[u8], channels: &mut [Channel]) {
                         .find(|a| a.key.as_ref() == key)
                         .and_then(|a| a.unescape_value().ok().map(|s| s.into_owned()))
                 };
-                let date = |k: &[u8]| DateTime::parse_from_str(&attr(k)?, "%Y%m%d%H%M%S %z").ok();
-                active = match (date(b"start"), date(b"stop")) {
-                    (Some(a), Some(b)) if a <= time && b > time => attr(b"channel"),
+                let date = |key: &[u8]| {
+                    let s = attr(key)?;
+                    DateTime::parse_from_str(s.trim(), "%Y%m%d%H%M%S %z")
+                        .ok()
+                        .map(|d| d.timestamp())
+                };
+                active = match (date(b"start"), date(b"stop"), attr(b"channel")) {
+                    (Some(a), Some(b), Some(id))
+                        if a < b && b > now && a < now + 86400 && slots.contains_key(&id) =>
+                    {
+                        Some((a, b, id))
+                    }
                     _ => None,
                 };
             }
             Ok(Event::Start(e)) => title = e.name().as_ref() == b"title",
-            Ok(Event::End(_)) => title = false,
-            Ok(Event::Text(t)) if title => {
-                if let Some(id) = active.take() {
-                    now.insert(id, t.unescape().unwrap_or_default().into_owned());
+            Ok(Event::End(e)) => {
+                title = false;
+                if e.name().as_ref() == b"tv" {
+                    valid = true
+                }
+                if e.name().as_ref() == b"programme" {
+                    active = None
                 }
             }
-            Ok(Event::Eof) | Err(_) => break,
-            _ => {}
+            Ok(Event::Text(t)) if title => {
+                if let Some((a, b, id)) = active.take() {
+                    slots.get_mut(&id).unwrap().push((
+                        a,
+                        b,
+                        t.unescape().unwrap_or_default().into_owned(),
+                    ));
+                }
+            }
+            Ok(Event::CData(t)) if title => {
+                if let Some((a, b, id)) = active.take() {
+                    slots.get_mut(&id).unwrap().push((
+                        a,
+                        b,
+                        String::from_utf8_lossy(&t).into_owned(),
+                    ));
+                }
+            }
+            Ok(Event::Eof) => break,
+            Err(_) => return false,
+            _ => (),
         }
     }
-    for c in channels {
-        if let Some(t) = now.get(&c.id) {
-            c.now = t.clone()
+    if !valid {
+        return false;
+    }
+    for v in slots.values_mut() {
+        v.sort_by_key(|s| s.0)
+    }
+    for c in channels.iter_mut() {
+        if let Some(v) = slots.get(&c.id) {
+            c.programs = v.clone()
         }
     }
+    advance(channels, now);
+    true
 }
-
+#[test]
+fn rolls_guide_at_boundary() {
+    let mut channels = [Channel {
+        programs: vec![(10, 20, "First".into()), (20, 30, "Second".into())],
+        ..Default::default()
+    }];
+    for (time, name) in [(19, "First"), (20, "Second"), (30, "")] {
+        advance(&mut channels, time);
+        assert_eq!(channels[0].now, name)
+    }
+    assert!(!guide(b"<tv><programme>", &mut channels));
+    assert_eq!(channels[0].programs.len(), 2);
+}
 fn words(s: &str) -> String {
     s.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
@@ -338,4 +422,17 @@ mod guide_tests {
         guide(br#"<tv><programme start="20020101000000 +0000" stop="20030101000000 +0000" channel="a"><title>Old</title></programme><programme start="20200101000000 +0000" stop="20990101000000 +0000" channel="a"><title>Home &amp; Away</title></programme></tv>"#,&mut c);
         assert_eq!(c[0].now, "Home & Away");
     }
+}
+
+#[test]
+fn compressed_xml_and_cdata() {
+    use std::io::Write;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(br#"<tv><programme channel="a" start="20200101000000 +0000" stop="20990101000000 +0000"><title><![CDATA[Home & Away]]></title></programme></tv>"#).unwrap();
+    let mut channels = [Channel {
+        id: "a".into(),
+        ..Default::default()
+    }];
+    assert!(guide(&encoder.finish().unwrap(), &mut channels));
+    assert_eq!(channels[0].now, "Home & Away");
 }

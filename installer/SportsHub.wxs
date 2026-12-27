@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="SportsHub" Language="1033" Version="$(var.Version)" Manufacturer="@Ramiirio"
+           UpgradeCode="CD2D17FA-2A68-4EE6-89BD-72DDF1AB75A1">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" />
+    <MajorUpgrade DowngradeErrorMessage="A newer SportsHub version is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="medium"/>
+    <Property Id="ARPCONTACT" Value="@Ramiirio"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/RaminAmiri/SportsHub"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="Apps" Name="Programs">
+          <Directory Id="INSTALLDIR" Name="SportsHub">
+            <Component Id="App" Guid="6963E235-B562-42A7-A1B2-C15D7569287B" Win64="yes">
+              <RegistryValue Root="HKCU" Key="Software\SportsHub" Name="Version" Type="string" Value="[ProductVersion]" KeyPath="yes"/>
+              <File Id="Exe" Source="$(var.Payload)\SportsHub.exe"/>
+              <File Id="Mpv" Source="$(var.Payload)\libmpv-2.dll"/>
+              <File Id="Readme" Source="$(var.Payload)\README.md"/>
+              <File Id="License" Source="$(var.Payload)\LICENSE"/>
+              <RemoveFolder Id="RemoveAppDir" On="uninstall"/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="Launcher" Guid="DF53EFBD-9ABA-488E-8C16-B5C8921F303D" Win64="yes">
+          <Shortcut Id="StartMenu" Name="SportsHub" Target="[#Exe]" WorkingDirectory="INSTALLDIR"/>
+          <RegistryValue Root="HKCU" Key="Software\SportsHub" Name="Shortcut" Type="integer" Value="1" KeyPath="yes"/>
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="SportsHub" Level="1">
+      <ComponentRef Id="App"/>
+      <ComponentRef Id="Launcher"/>
+    </Feature>
+  </Product>
+</Wix>

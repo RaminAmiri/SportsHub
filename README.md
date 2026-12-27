@@ -2,7 +2,17 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
-Open windows/SportsHub.exe with libmpv-2.dll beside it. Keep this folder writable. The app creates its own profile folder beside the executable. No Flutter or Dart installation is needed.
+## Version 0.6.0
+
+Install the x64 MSI for your Windows user, or extract the portable ZIP to a writable folder and run SportsHub.exe. Keep libmpv-2.dll beside the executable. No Flutter or Dart installation is needed.
+
+The installer creates a Start menu shortcut and installs under `%LOCALAPPDATA%\Programs\SportsHub`. Close SportsHub before upgrading. A newer MSI upgrades the same per-user installation. Profiles are stored beside the executable and left in place on uninstall. To move from portable to installed on the same Windows account, close both apps and copy the original profile directory into the new installation before first use. Keep a backup and never share the profile.
+
+- Cached sports data loads off the UI thread. Priority team artwork is prefetched. Schedule refreshes skip recently fetched future or historical boards for up to 15 minutes. Manual refresh forces all selected boards.
+- A saved source refreshes every three hours with delayed retries on failure. XMLTV and gzip XMLTV support a rolling day of listings. Current programmes advance every 15 seconds during use. A Windows-account-protected guide cache is reusable for 24 hours when the source matches. Large snapshots over 64 MiB skip persistence.
+- Preferences use atomic replacement and a previous-version backup. Sports cache cleanup runs on startup with a 128 MiB target and 14-day age limit. Clear sports cache in Settings leaves credentials, guide snapshots and favorites intact.
+- Settings checks the latest public GitHub release. Private repositories need a signed-in browser. Use Releases to obtain a published installer and run it manually. A source push alone does not publish a release.
+- For packaging, use WiX 3.14.1 and run `installer/build.ps1 -WixBin <WiX tools directory> -Payload <portable directory> -Destination <output directory>` in PowerShell with the executable, DLL, README.md and LICENSE in the payload.
 
 ## Version 0.5.0
 

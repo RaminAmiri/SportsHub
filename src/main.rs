@@ -4,6 +4,7 @@ use provider::Source;
 mod data;
 mod player;
 mod sports;
+mod storage;
 use chrono::{Duration as Days, Local, NaiveDate};
 use data::*;
 use eframe::egui::*;
@@ -77,6 +78,9 @@ fn cache(url: &str) -> PathBuf {
     dir().join(format!("{:x}.cache", h.finish()))
 }
 enum Msg {
+    Cached(Source, Vec<Channel>),
+    Upgrade(String),
+    CacheSize(u64),
     Scores(u64, Vec<Game>),
     Done(u64, usize),
     Table(usize, Value),
@@ -136,6 +140,13 @@ struct App {
     start: Instant,
     last: Instant,
     loading: bool,
+    next_sync: Instant,
+    guide_tick: Instant,
+    sync_failures: u32,
+    guide_status: String,
+    upgrade: String,
+    cache_size: u64,
+    generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     reminders: HashMap<String, (i64, String)>,
     notice: String,
 }
@@ -169,7 +180,7 @@ impl App {
                 .insert(TextStyle::Button, FontId::proportional(15.));
         });
         let _ = fs::create_dir_all(dir());
-        let p = read_json(dir().join("preferences.json"));
+        let p = storage::preferences(&dir());
         let (tx, rx) = channel();
         let source = fs::read(dir().join("sources.bin"))
             .ok()
@@ -219,6 +230,13 @@ impl App {
             start: Instant::now(),
             last: Instant::now(),
             loading: false,
+            next_sync: Instant::now() + Duration::from_secs(10800),
+            guide_tick: Instant::now(),
+            sync_failures: 0,
+            guide_status: String::new(),
+            upgrade: String::new(),
+            cache_size: 0,
+            generation: Default::default(),
             reminders: serde_json::from_value(p["reminders"].clone()).unwrap_or_default(),
             notice: String::new(),
         };
@@ -260,7 +278,20 @@ impl App {
             app.play(0, &[]);
             return app;
         }
-        app.refresh();
+        let tx = app.tx.clone();
+        let source = app.source.clone();
+        thread::spawn(move || {
+            if source.configured() {
+                if let Some(c) = fs::read(dir().join("guide.bin"))
+                    .ok()
+                    .and_then(|b| storage::restore(&source, b))
+                {
+                    let _ = tx.send(Msg::Cached(source, c));
+                }
+            }
+            let _ = tx.send(Msg::CacheSize(storage::trim(&dir(), 128 * 1024 * 1024)));
+        });
+        app.request_scores(false);
         app.sources();
         app
     }
@@ -274,20 +305,29 @@ impl App {
                 v["xml"] = old["xml"].clone();
             }
         }
-        if fs::write(dir().join("preferences.json"), v.to_string()).is_err() {
+        if storage::save(&dir(), &v).is_err() {
             self.notice = "Unable to write portable profile".into()
         }
     }
     fn refresh(&mut self) {
+        self.request_scores(true)
+    }
+    fn request_scores(&mut self, force: bool) {
         self.seq += 1;
         let n = self.seq;
         self.busy = true;
         self.last = Instant::now();
         let mut jobs = vec![];
+        let mut active = HashSet::new();
         for d in 0..3 {
             for l in 0..LEAGUES.len() {
                 if self.filter.is_none_or(|f| f == l) {
-                    jobs.push((l, board(l, self.date + Days::days(d))))
+                    let date = self.date + Days::days(d);
+                    let url = board(l, date);
+                    if date == today() {
+                        active.insert(url.clone());
+                    }
+                    jobs.push((l, url))
                 }
             }
         }
@@ -296,29 +336,55 @@ impl App {
                 jobs.push(job)
             }
         }
-        for (l, url) in &jobs {
-            let v = read_json(cache(url));
-            if !v.is_null() {
-                self.merge(parse(&v, *l));
-            }
-        }
+        let generation = self.generation.clone();
+        use std::sync::atomic::Ordering;
+        generation.store(n, Ordering::Relaxed);
         let tx = self.tx.clone();
         thread::spawn(move || {
+            let mut cached = vec![];
+            let mut recent = HashSet::new();
+            for (l, url) in &jobs {
+                if generation.load(Ordering::Relaxed) != n {
+                    return;
+                }
+                let v = read_json(cache(url));
+                if v["events"].is_array() {
+                    if !force
+                        && !active.contains(url)
+                        && fs::metadata(cache(url))
+                            .and_then(|m| m.modified())
+                            .ok()
+                            .and_then(|t| t.elapsed().ok())
+                            .is_some_and(|age| age.as_secs() < 900)
+                    {
+                        recent.insert(url.clone());
+                    }
+                    cached.extend(parse(&v, *l));
+                }
+            }
+            if !cached.is_empty() {
+                let _ = tx.send(Msg::Scores(n, cached));
+            }
+            jobs.retain(|(_, url)| !recent.contains(url));
             let mut bad = 0;
             for chunk in jobs.chunks(6) {
+                if generation.load(Ordering::Relaxed) != n {
+                    return;
+                }
                 let tasks: Vec<_> = chunk
                     .iter()
                     .cloned()
                     .map(|(l, url)| {
                         let tx = tx.clone();
+                        let generation = generation.clone();
                         thread::spawn(move || {
                             let Some(v) = data::json(&url) else {
                                 return false;
                             };
-                            if !v["events"].is_array() {
+                            if generation.load(Ordering::Relaxed) != n || !v["events"].is_array() {
                                 return false;
                             }
-                            let _ = fs::write(cache(&url), v.to_string());
+                            let _ = storage::atomic(&cache(&url), v.to_string().as_bytes());
                             tx.send(Msg::Scores(n, parse(&v, l))).is_ok()
                         })
                     })
@@ -342,7 +408,21 @@ impl App {
                 self.games.push(g)
             }
         }
-        self.games.sort_by_key(|g| g.start)
+        self.games.sort_by_key(|g| g.start);
+        let mut priority: Vec<_> = self
+            .games
+            .iter()
+            .filter(|g| g.day() == self.date || self.favorite(g))
+            .collect();
+        priority.sort_by_key(|g| (!self.favorite(g), g.state != 1, g.state == 2));
+        let urls: Vec<_> = priority
+            .iter()
+            .take(4)
+            .flat_map(|g| [g.a.logo.clone(), g.b.logo.clone()])
+            .collect();
+        for url in urls {
+            self.preload(&url)
+        }
     }
     fn sources(&mut self) {
         if self.source.configured() {
@@ -359,6 +439,11 @@ impl App {
         thread::spawn(move || {
             let (c, s) = source.load().unwrap_or_else(|e| (vec![], e.into()));
             let ok = !c.is_empty();
+            if ok && !s.contains("Guide unavailable") {
+                if let Some(b) = storage::snapshot(&source, &c) {
+                    let _ = storage::atomic(&dir().join("guide.bin"), &b);
+                }
+            }
             let _ = tx.send(Msg::Channels(source.clone(), c, s));
             if ok {
                 let label = source.account();
@@ -374,7 +459,7 @@ impl App {
         thread::spawn(move || {
             let v = data::json(&url).unwrap_or(Value::Null);
             if !v.is_null() {
-                let _ = fs::write(cache(&url), v.to_string());
+                let _ = storage::atomic(&cache(&url), v.to_string().as_bytes());
             }
             let _ = tx.send(Msg::Table(l, v));
         });
@@ -443,7 +528,52 @@ impl App {
                         self.account = label
                     }
                 }
-                Msg::Channels(source, c, mut s) => {
+                Msg::CacheSize(bytes) => self.cache_size = bytes,
+                Msg::Upgrade(label) => self.upgrade = label,
+                Msg::Cached(src, channels) => {
+                    if src == self.source && self.channels.is_empty() {
+                        self.channels = channels;
+                        self.guide_status = "Saved guide · refreshing".into();
+                    }
+                }
+                Msg::Channels(source, mut c, mut s) => {
+                    let retry = c.is_empty() || s.contains("Guide unavailable");
+                    if retry && source == self.source && !self.channels.is_empty() {
+                        let prior: HashMap<_, _> = self
+                            .channels
+                            .iter()
+                            .map(|ch| (ch.id.as_str(), ch))
+                            .collect();
+                        for ch in &mut c {
+                            if let Some(old) = prior.get(ch.id.as_str()) {
+                                ch.programs = old.programs.clone()
+                            }
+                        }
+                        advance(&mut c, Local::now().timestamp());
+                        s.push_str(" · Keeping saved listings");
+                    }
+                    if !c.is_empty() || source == self.source {
+                        self.sync_failures = if retry {
+                            (self.sync_failures + 1).min(6)
+                        } else {
+                            0
+                        };
+                        let delay = if retry {
+                            30u64 << (self.sync_failures - 1)
+                        } else {
+                            10800
+                        };
+                        self.next_sync = Instant::now() + Duration::from_secs(delay);
+                        self.guide_status = if retry {
+                            format!("Retry scheduled in {} seconds", delay)
+                        } else {
+                            format!(
+                                "Last sync {} · automatic refresh every 3 hours",
+                                Local::now().format("%H:%M")
+                            )
+                        };
+                    }
+
                     self.loading = false;
                     if !c.is_empty() {
                         let file = dir().join("sources.bin");
@@ -473,13 +603,24 @@ impl App {
                 }
                 Msg::Logo(url, b) => {
                     self.waiting.remove(&url);
+                    if self.logos.len() >= 384 {
+                        self.logos.clear();
+                    }
                     self.logos.insert(url, b);
                 }
                 _ => {}
             }
         }
+        if self.guide_tick.elapsed().as_secs() >= 15 {
+            advance(&mut self.channels, Local::now().timestamp());
+            self.guide_tick = Instant::now();
+        }
+        if self.source.configured() && !self.loading && Instant::now() >= self.next_sync {
+            self.sources()
+        }
         if self.last.elapsed().as_secs() > 90 && !self.busy {
-            self.refresh()
+            self.logos.retain(|_, b| !b.is_empty());
+            self.request_scores(false)
         }
         let now = Local::now().timestamp();
         let count = self.reminders.len();
@@ -521,23 +662,36 @@ impl App {
                 Image::from_bytes(format!("bytes://{}.png", url), b.clone()).paint_at(ui, rect);
                 return;
             }
-        } else if self.waiting.len() < 8 && self.waiting.insert(url.clone()) {
+        } else {
+            self.preload(url)
+        }
+        ui.painter()
+            .circle_filled(pos, size * 0.4, Color32::from_white_alpha(22));
+    }
+    fn preload(&mut self, url: &String) {
+        if url.starts_with("https://")
+            && !self.logos.contains_key(url)
+            && self.waiting.len() < 8
+            && self.waiting.insert(url.clone())
+        {
             let tx = self.tx.clone();
             let url = url.clone();
             thread::spawn(move || {
                 let path = cache(&url);
                 let b = fs::read(&path)
                     .ok()
-                    .or_else(|| fetch(&url, 2_000_000))
+                    .filter(|bytes| image::guess_format(bytes).is_ok())
+                    .or_else(|| {
+                        fetch(&url, 2_000_000).filter(|bytes| image::guess_format(bytes).is_ok())
+                    })
                     .unwrap_or_default();
-                if !b.is_empty() && !path.exists() {
-                    let _ = fs::write(path, &b);
+                if !b.is_empty() && fs::metadata(&path).map_or(true, |m| m.len() != b.len() as u64)
+                {
+                    let _ = storage::atomic(&path, &b);
                 }
                 let _ = tx.send(Msg::Logo(url, b));
             });
         }
-        ui.painter()
-            .circle_filled(pos, size * 0.4, Color32::from_white_alpha(22));
     }
     fn favorite(&self, g: &Game) -> bool {
         self.fav.contains(&key(g.l, &g.a)) || self.fav.contains(&key(g.l, &g.b))
@@ -827,7 +981,7 @@ impl App {
                 self.filter,
                 self.page == Page::Teams,
             ));
-            if self.start.elapsed().as_secs_f32() < 1.65 {
+            if self.start.elapsed().as_millis() < 320 {
                 scroll.vertical_scroll_offset(0.)
             } else {
                 scroll
@@ -1067,9 +1221,18 @@ impl App {
                 if !self.feedback.is_empty(){ui.colored_label(M,&self.feedback);}
             });
             if self.source.configured(){
-                ui.label(&self.account);if ui.button("Reconnect").clicked(){self.sources()}
+                ui.small(&self.guide_status);ui.label(&self.account);if ui.button("Reconnect").clicked(){self.sources()}
  ui.label(format!("Active source   ·   {}   ·   {} channels",if self.source.xtream{"Xtream Codes"}else{"M3U playlist"},self.channels.len()));
             }
+            ui.separator();
+            ui.heading(format!("SportsHub  v{}",env!("CARGO_PKG_VERSION")));
+            ui.horizontal_wrapped(|ui|{
+            if ui.button("Check for updates").clicked(){self.upgrade="Checking releases…".into();let tx=self.tx.clone();thread::spawn(move||{let _=tx.send(Msg::Upgrade(storage::check_release()));});}
+            ui.hyperlink_to("Releases","https://github.com/RaminAmiri/SportsHub/releases");
+            if ui.button("Clear sports cache").clicked(){let tx=self.tx.clone();self.logos.clear();thread::spawn(move||{let _=tx.send(Msg::CacheSize(storage::trim(&dir(),0)));});}
+            ui.small(format!("Last cache scan   {:.1} MB",self.cache_size as f64/1048576.));
+            });
+            ui.label(&self.upgrade);
         });
     }
 }
@@ -1196,7 +1359,9 @@ impl eframe::App for App {
                     });
                 });
             });
-        if self.start.elapsed().as_millis() < 1050 {
+        if self.start.elapsed().as_millis() < 320
+            || (self.games.is_empty() && self.busy && self.start.elapsed().as_millis() < 850)
+        {
             CentralPanel::default().show(ctx, |ui| {
                 let painter = ui.painter().clone();
                 let p = &painter;

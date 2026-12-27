@@ -122,6 +122,7 @@ impl Source {
                     .into(),
                 url: u.into(),
                 now: String::new(),
+                programs: vec![],
             });
         }
         let xml = if self.custom.trim().is_empty() {
@@ -161,8 +162,7 @@ impl Source {
         }
         let mut msg = format!("Connected  ·  {} live channels", c.len());
         if !xml.is_empty() {
-            if let Some(b) = fetch(&xml, 160_000_000) {
-                guide(&b, &mut c);
+            if fetch(&xml, 160_000_000).is_some_and(|b| guide(&b, &mut c)) {
                 msg.push_str(&format!(
                     "  ·  {} current listings",
                     c.iter().filter(|x| !x.now.is_empty()).count()
@@ -173,8 +173,8 @@ impl Source {
         }
         Ok((c, msg))
     }
-    pub fn seal(&self) -> Option<Vec<u8>> {
-        let v = json!([
+    pub fn identity(&self) -> Value {
+        json!([
             self.xtream,
             self.server,
             self.username,
@@ -183,7 +183,10 @@ impl Source {
             self.guide,
             self.custom,
             self.hls
-        ]);
+        ])
+    }
+    pub fn seal(&self) -> Option<Vec<u8>> {
+        let v = self.identity();
         protect(v.to_string().into_bytes(), false)
     }
     pub fn restore(b: Vec<u8>) -> Option<Self> {
@@ -230,7 +233,7 @@ extern "system" {
 extern "system" {
     fn LocalFree(p: *mut c_void) -> *mut c_void;
 }
-fn protect(mut buf: Vec<u8>, decode: bool) -> Option<Vec<u8>> {
+pub(crate) fn protect(mut buf: Vec<u8>, decode: bool) -> Option<Vec<u8>> {
     use ptr::null_mut;
     let mut a = Blob {
         len: buf.len().try_into().ok()?,
