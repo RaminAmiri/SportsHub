@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.10.0
+
+Open Lineups to explore soccer formations, basketball starters and hockey position groups. Select a player for details. Placements are schematic. Full roster lists remain available.
+
 ## Version 0.9.0
 
 Shared ESPN event and team imagery across Home, Watch, My Teams and match details. Portraits illustrate team leaders or starters. Clear sports cache in Settings. Feed availability varies and image rights are separate from access.

@@ -108,7 +108,7 @@ fn stats(ui: &mut Ui, v: &Value, g: &Game) {
         ui.label("No team statistics have been published yet.");
     }
 }
-fn player_details(ui: &mut Ui, athlete: &Value) {
+pub(super) fn player_details(ui: &mut Ui, athlete: &Value) {
     let title = field(athlete, &["displayName", "fullName", "shortName"]);
     ui.heading(title);
     let facts = [
@@ -436,6 +436,7 @@ impl App {
         match self.tab {
             Tab::Stats => stats(ui, &self.stats, g),
             Tab::Lineups => {
+                self.board_view(ui, g);
                 if let Some(t) = lineup(ui, &self.stats, g, self.hide) {
                     self.team_profile(g.l, t)
                 }

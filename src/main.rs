@@ -6,6 +6,7 @@ mod player;
 mod sports;
 mod storage;
 mod style;
+mod tactics;
 use chrono::{Duration as Days, Local, NaiveDate};
 use data::*;
 use eframe::egui::*;
@@ -1306,7 +1307,13 @@ impl eframe::App for App {
             if let Some(g) = self
                 .games
                 .iter()
-                .find(|g| g.state != 0 && g.l == 0)
+                .find(|g| {
+                    g.state != 0
+                        && g.l
+                            == std::env::args()
+                                .find_map(|a| a.strip_prefix("--sport=")?.parse::<usize>().ok())
+                                .unwrap_or(0)
+                })
                 .cloned()
             {
                 self.dialog = Some((g, false));
@@ -1464,6 +1471,7 @@ impl eframe::App for App {
                     let w = (ctx.screen_rect().width() - 52.).min(755.);
                     ui.set_width(w);
                     ScrollArea::vertical()
+                        .auto_shrink([false, self.tab != sports::Tab::Lineups])
                         .min_scrolled_height((ctx.screen_rect().height() - 95.).clamp(100., 490.))
                         .max_height(ctx.screen_rect().height() - 75.)
                         .show(ui, |ui| {
