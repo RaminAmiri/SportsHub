@@ -1,21 +1,34 @@
 use super::*;
-const SPORTS: &[(&str, usize)] = &[
-    ("Basketball", 0),
-    ("American football", 2),
-    ("Ice hockey", 3),
-    ("Baseball", 8),
-    ("Tennis", 17),
-    ("MMA", 19),
-    ("Cricket", 21),
-    ("Volleyball", 22),
+const SPORTS: &[(&str, &str)] = &[
+    ("Basketball", "basketball"),
+    ("American football", "football"),
+    ("Ice hockey", "hockey"),
+    ("Baseball", "baseball"),
+    ("Softball", "softball"),
+    ("Tennis", "tennis"),
+    ("MMA", "mma"),
+    ("Cricket", "cricket"),
+    ("Volleyball", "volleyball"),
+    ("Rugby union", "rugby"),
+    ("Rugby league", "rugby-league"),
+    ("Lacrosse", "lacrosse"),
+    ("Australian football", "australian-football"),
+    ("Field hockey", "field-hockey"),
+    ("Water polo", "water-polo"),
 ];
-
+fn sport_key(path: &str) -> &str {
+    match path {
+        "baseball/college-softball" | "baseball/lls" => "softball",
+        _ => path.split('/').next().unwrap_or_default(),
+    }
+}
 pub struct Selection {
     pub enabled: HashSet<usize>,
 
     pub dirty: bool,
     query: String,
     football: bool,
+    pub(super) sport: Option<&'static str>,
     selected_only: bool,
     pub(super) region: String,
     country: String,
@@ -57,7 +70,7 @@ fn location(group: &'static str, name: &str) -> (&'static str, &'static str) {
     }
 }
 fn defaults() -> HashSet<usize> {
-    (0..16).chain(SPORTS.iter().map(|s| s.1)).collect()
+    (0..16).chain([17, 19, 21, 22]).collect()
 }
 impl Selection {
     pub fn load(v: &Value) -> Self {
@@ -75,6 +88,7 @@ impl Selection {
             dirty: false,
             query: String::new(),
             football: false,
+            sport: None,
             selected_only: false,
             region: String::new(),
             country: String::new(),
@@ -114,16 +128,18 @@ impl Selection {
                 self.query.clear();
                 self.selected_only = false;
                 self.football = false;
+                self.sport = None;
             }
         });
         let q = self.query.trim().to_lowercase();
         let flat = !q.is_empty() || self.selected_only;
-        if flat || self.football || !self.region.is_empty() {
+        if flat || self.sport.is_some() || self.football || !self.region.is_empty() {
             ui.horizontal_wrapped(|ui| {
                 if ui.link("All sports").clicked() {
                     self.region.clear();
                     self.country.clear();
                     self.football = false;
+                    self.sport = None;
                     self.query.clear();
                     self.selected_only = false;
                 }
@@ -151,33 +167,70 @@ impl Selection {
         let mut others = 0;
         if !self.football && self.region.is_empty() {
             ui.add_space(4.);
-            for (sport, id) in
-                std::iter::once(("Football", None)).chain(SPORTS.iter().map(|&(n, i)| (n, Some(i))))
-            {
-                let subtitle = if let Some(i) = id {
-                    if (self.selected_only && !self.enabled.contains(&i))
-                        || !format!("{} {} {}", sport, LEAGUES[i].0, LEAGUES[i].1)
-                            .to_lowercase()
-                            .contains(&q)
-                    {
+            for &(sport, key) in std::iter::once(&("Football", "soccer")).chain(SPORTS) {
+                if self.sport.is_some_and(|k| k != key) {
+                    continue;
+                }
+                if flat || self.sport.is_some() {
+                    if key == "soccer" {
                         continue;
                     }
-                    others += 1;
-                    LEAGUES[i].0.to_string()
-                } else {
-                    if flat {
-                        continue;
-                    }
-                    let count = FOOTBALL
+                    let ids: Vec<_> = LEAGUES
                         .iter()
-                        .filter(|row| self.enabled.contains(&row.0))
-                        .count();
-                    format!("{count} of {} competitions", FOOTBALL.len())
-                };
+                        .enumerate()
+                        .filter(|(i, (name, path))| {
+                            sport_key(path) == key
+                                && (!self.selected_only || self.enabled.contains(i))
+                                && (q.is_empty()
+                                    || format!("{sport} {name} {path}").to_lowercase().contains(&q))
+                        })
+                        .map(|(i, _)| i)
+                        .collect();
+                    if ids.is_empty() {
+                        continue;
+                    }
+                    others += ids.len();
+                    ui.push_id(key, |ui| {
+                        ui.separator();
+                        ui.horizontal_wrapped(|ui| {
+                            ui.strong(format!("{sport} · {}", ids.len()));
+                            if ids.len() > 1 {
+                                if ui.button("Select shown").clicked() {
+                                    self.enabled.extend(ids.iter().copied());
+                                }
+                                if ui.button("Clear shown").clicked() {
+                                    for i in &ids {
+                                        self.enabled.remove(i);
+                                    }
+                                }
+                            }
+                        });
+                        for i in ids {
+                            self.check(ui, i, LEAGUES[i].0);
+                        }
+                    });
+                    continue;
+                }
+                let mut total = 0;
+                let mut count = 0;
+                for (i, (_, path)) in LEAGUES.iter().enumerate() {
+                    if sport_key(path) == key {
+                        total += 1;
+                        count += usize::from(self.enabled.contains(&i));
+                    }
+                }
+                let subtitle = format!(
+                    "{count} of {total} {}",
+                    if total == 1 {
+                        "competition"
+                    } else {
+                        "competitions"
+                    }
+                );
                 let (r, hit) =
                     ui.allocate_exact_size(vec2(ui.available_width() - 10., 54.), Sense::click());
                 let p = ui.painter();
-                let enabled = id.is_some_and(|i| self.enabled.contains(&i));
+
                 if hit.hovered() {
                     p.rect_filled(r, 7, Color32::from_white_alpha(12));
                 }
@@ -202,43 +255,27 @@ impl Selection {
                     Color32::from_gray(172),
                 );
                 let at = r.right_center() - vec2(32., 0.);
-                if id.is_none() {
-                    p.text(
-                        at,
-                        Align2::CENTER_CENTER,
-                        "›",
-                        FontId::proportional(27.),
-                        accent,
-                    );
-                } else {
-                    p.rect_filled(
-                        Rect::from_center_size(at, vec2(38., 22.)),
-                        11,
-                        if enabled {
-                            accent
-                        } else {
-                            Color32::from_gray(74)
-                        },
-                    );
-                    p.circle_filled(
-                        at + vec2(if enabled { 8. } else { -8. }, 0.),
-                        8.,
-                        if enabled {
-                            Color32::from_gray(20)
-                        } else {
-                            Color32::WHITE
-                        },
-                    );
-                }
+                p.text(
+                    at,
+                    Align2::CENTER_CENTER,
+                    "›",
+                    FontId::proportional(27.),
+                    accent,
+                );
                 if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                    if let Some(i) = id {
-                        if !self.enabled.remove(&i) {
-                            self.enabled.insert(i);
-                        }
-                    } else {
+                    if key == "soccer" {
                         self.football = true;
+                    } else {
+                        self.sport = Some(key);
                     }
+                    return;
                 }
+            }
+            if self.sport.is_some() {
+                if others == 0 {
+                    ui.weak("No matching competitions");
+                }
+                return;
             }
             if !flat {
                 return;
@@ -350,6 +387,7 @@ impl App {
             .id_salt((
                 "sports-preferences",
                 self.selection.football,
+                self.selection.sport,
                 &self.selection.region,
                 &self.selection.country,
             ))
@@ -406,14 +444,30 @@ mod tests {
         for &(i, _, _, _, _) in FOOTBALL {
             assert!(LEAGUES[i].1.starts_with("soccer/"))
         }
-        for (_, id) in SPORTS {
-            assert!(!LEAGUES[*id].1.starts_with("soccer/"))
+        let mut unique = HashSet::new();
+        for &(_, path) in LEAGUES {
+            assert!(unique.insert(path), "{path}");
+            if sport_key(path) != "soccer" {
+                assert_eq!(
+                    SPORTS.iter().filter(|s| s.1 == sport_key(path)).count(),
+                    1,
+                    "{path}"
+                );
+            }
         }
+        for &(_, key) in SPORTS {
+            assert!(LEAGUES.iter().any(|l| sport_key(l.1) == key));
+        }
+        assert_eq!(defaults().len(), 20);
     }
     #[test]
     fn save_and_restore() {
         assert_eq!(Selection::load(&json!({})).enabled, defaults());
-        for keys in [json!([]), json!(["basketball/nba", "soccer/eng.1"])] {
+        for keys in [
+            json!(["basketball/wnba", "tennis/wta", "rugby/180659"]),
+            json!([]),
+            json!(["basketball/nba", "soccer/eng.1"]),
+        ] {
             let s = Selection::load(&json!({"competitions":keys}));
             assert_eq!(json!(s.saved()), keys);
         }
