@@ -53,7 +53,7 @@ fn standings_cols(l: usize) -> &'static [(&'static str, &'static str)] {
         ],
     }
 }
-fn decode_logo(bytes: &[u8]) -> Option<(ColorImage, bool)> {
+fn decode_logo(bytes: &[u8], pixels: u32) -> Option<(ColorImage, bool)> {
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -61,22 +61,53 @@ fn decode_logo(bytes: &[u8]) -> Option<(ColorImage, bool)> {
     if w == 0 || h == 0 || w > 2048 || h > 2048 {
         return None;
     }
-    let image = image::load_from_memory(bytes).ok()?;
-    let rgba = if w.max(h) > 128 {
-        image.thumbnail(128, 128)
-    } else {
-        image
+    let mut source = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
+    let (mut light, mut count) = (0u64, 0u64);
+    // Filter premultiplied colors so transparent borders do not bleed into outlines.
+    for (x, y, p) in source.enumerate_pixels_mut() {
+        let a = p[3] as u16;
+        if a > 12 {
+            x0 = x0.min(x);
+            x1 = x1.max(x);
+            y0 = y0.min(y);
+            y1 = y1.max(y);
+        }
+        if a > 128 {
+            light += 3 * p[0] as u64 + 6 * p[1] as u64 + p[2] as u64;
+            count += 1;
+        }
+        for c in &mut p.0[..3] {
+            *c = ((*c as u16 * a + 127) / 255) as u8;
+        }
     }
-    .into_rgba8();
-    let (mut luma, mut n) = (0u64, 0u64);
-    for p in rgba.pixels().filter(|p| p[3] > 128) {
-        luma += 3 * p[0] as u64 + 6 * p[1] as u64 + p[2] as u64;
-        n += 1
+    if x0 > x1 || y0 > y1 {
+        return None;
+    }
+    let crop = image::imageops::crop_imm(&source, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+    let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+    let dark = count > 0 && light < 780 * count;
+    let target = if dark { pixels * 9 / 10 } else { pixels };
+    let dim = |v: u32| ((v * target + w.max(h) / 2) / w.max(h)).max(1);
+    let mut out = image::imageops::resize(
+        &*crop,
+        dim(w),
+        dim(h),
+        image::imageops::FilterType::Lanczos3,
+    );
+    for p in out.pixels_mut() {
+        let a = p[3];
+        for c in &mut p.0[..3] {
+            *c = (*c).min(a);
+        }
     }
     Some((
-        ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], &rgba),
-        n > 0 && luma < 780 * n,
+        ColorImage::from_rgba_premultiplied([out.width() as usize, out.height() as usize], &out),
+        dark,
     ))
+}
+fn physical_size(points: f32, scale: f32) -> u32 {
+    (points * scale).round().clamp(1., 320.) as u32
 }
 fn league_art(tx: &Sender<Msg>, l: usize, v: &Value) {
     if let Some(url) = best_logo(&v["leagues"][0]) {
@@ -121,7 +152,7 @@ enum Msg {
     Profile(String, Value, Vec<Game>),
     Account(Source, String),
     Channels(Source, Vec<Channel>, String),
-    Logo(String, Option<(ColorImage, bool)>),
+    Logo((String, u32), Option<(ColorImage, bool)>),
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
@@ -155,8 +186,8 @@ struct App {
     date: NaiveDate,
     fav: HashSet<String>,
     pins: HashMap<String, String>,
-    logos: HashMap<String, Option<(TextureHandle, bool)>>,
-    waiting: HashSet<String>,
+    logos: HashMap<(String, u32), Option<(TextureHandle, bool)>>,
+    waiting: HashSet<(String, u32)>,
     channels: Vec<Channel>,
     source: Source,
     draft: Source,
@@ -475,7 +506,7 @@ impl App {
             let _ = tx.send(Msg::Done(n, bad));
         });
     }
-    fn merge(&mut self, items: Vec<Game>) {
+    fn merge(&mut self, items: Vec<Game>, ctx: &Context) {
         for g in items {
             if let Some(old) = self.games.iter_mut().find(|x| x.id == g.id && x.l == g.l) {
                 if old.state <= g.state {
@@ -498,7 +529,17 @@ impl App {
             .flat_map(|g| [g.a.logo.clone(), g.b.logo.clone()])
             .collect();
         for url in urls {
-            self.preload(&url)
+            self.preload(
+                &url,
+                physical_size(
+                    if ctx.screen_rect().width() < 570. {
+                        32.
+                    } else {
+                        46.
+                    },
+                    ctx.pixels_per_point(),
+                ),
+            )
         }
     }
     fn sources(&mut self) {
@@ -577,7 +618,7 @@ impl App {
                         }
                     }
                 }
-                Msg::Scores(n, v) if n == self.seq => self.merge(v),
+                Msg::Scores(n, v) if n == self.seq => self.merge(v, ctx),
                 Msg::Done(n, bad) if n == self.seq => {
                     self.busy = false;
                     self.status = if bad == 0 {
@@ -715,14 +756,16 @@ impl App {
         if !url.starts_with("https://") {
             return;
         }
-        if let Some(Some((texture, dark))) = self.logos.get(url) {
+        let scale = ui.ctx().pixels_per_point();
+        let pixels = physical_size(size, scale);
+        if let Some(Some((texture, dark))) = self.logos.get(&(url.clone(), pixels)) {
             let v = texture.size_vec2();
-            let scale = (rect.width() / v.x).min(rect.height() / v.y);
+            let origin = (pos * scale - v * 0.5).round();
+            let actual = Rect::from_min_size(origin / scale, v / scale);
             if *dark {
                 ui.painter()
-                    .circle_filled(pos, size * 0.54, Color32::from_gray(238));
+                    .circle_filled(actual.center(), size * 0.535, Color32::from_gray(237));
             }
-            let actual = Rect::from_center_size(pos, v * scale * if *dark { 0.89 } else { 1. });
             ui.painter().image(
                 texture.id(),
                 actual,
@@ -730,14 +773,15 @@ impl App {
                 Color32::WHITE,
             );
         } else {
-            self.preload(url);
+            self.preload(url, pixels);
         }
     }
-    fn preload(&mut self, url: &String) {
+    fn preload(&mut self, url: &String, pixels: u32) {
+        let key = (url.clone(), pixels);
         if url.starts_with("https://")
-            && !self.logos.contains_key(url)
+            && !self.logos.contains_key(&key)
             && self.waiting.len() < 8
-            && self.waiting.insert(url.clone())
+            && self.waiting.insert(key.clone())
         {
             let tx = self.tx.clone();
             let url = url.clone();
@@ -745,14 +789,14 @@ impl App {
                 let path = cache(&url);
                 let b = fs::read(&path)
                     .ok()
-                    .and_then(|bytes| decode_logo(&bytes))
+                    .and_then(|bytes| decode_logo(&bytes, pixels))
                     .or_else(|| {
                         let bytes = fetch(&url, 2_000_000)?;
-                        let image = decode_logo(&bytes)?;
+                        let image = decode_logo(&bytes, pixels)?;
                         let _ = storage::atomic(&path, &bytes);
                         Some(image)
                     });
-                let _ = tx.send(Msg::Logo(url, b));
+                let _ = tx.send(Msg::Logo(key, b));
             });
         }
     }
@@ -821,13 +865,13 @@ impl App {
             },
         );
         let logo_size = if narrow {
-            30.
+            32.
         } else if detail {
-            52.
+            60.
         } else {
-            40.
+            46.
         };
-        let badge = if narrow { 21. } else { 28. };
+        let badge = if narrow { 24. } else { 34. };
         let league = if narrow {
             r.left_top() + vec2(18., 16.)
         } else {
@@ -1608,4 +1652,28 @@ fn main() -> eframe::Result {
         },
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
     )
+}
+
+#[cfg(test)]
+mod logo_tests {
+    use super::*;
+    #[test]
+    fn correct_pixel_size() {
+        assert_eq!(physical_size(46., 1.5), 69);
+        assert_eq!(physical_size(32., 2.), 64);
+    }
+    #[test]
+    fn transparent_padding_and_aspect() {
+        let mut img = image::RgbaImage::new(500, 500);
+        for y in 200..300 {
+            for x in 150..350 {
+                img.put_pixel(x, y, image::Rgba([255, 245, 235, 255]));
+            }
+        }
+        let mut data = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut data, image::ImageFormat::Png).unwrap();
+        let (crest, dark) = decode_logo(data.get_ref(), 64).unwrap();
+        assert_eq!(crest.size, [64, 32]);
+        assert!(!dark);
+    }
 }
