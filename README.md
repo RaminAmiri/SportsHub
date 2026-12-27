@@ -4,6 +4,12 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.22.0
+
+Back stops the stream and returns to Matches. The bottom mini-player has been removed. Choose picture in picture to keep watching while browsing. Closing the floating player stops playback. The return button restores the player.
+
+The player shows the competition and teams for matches. Use the live indicator to jump to the live edge when a seekable buffer is available.
+
 ## Version 0.21.0
 
 Search all IPTV channels, groups and current programs below Stream source. Pick a result to switch directly. Audio and subtitles remain in the player. Settings → Playback contains hardware decoding, live buffer controls and keyboard shortcuts. Multiview and the Standings section have been removed.

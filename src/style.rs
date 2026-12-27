@@ -69,7 +69,7 @@ impl App {
         rgb([0x101216, 0x11130c, 0x100c09, 0x10121e, 0x000000][self.theme])
     }
     pub fn configure(&mut self, ctx: &Context) {
-        let cinema = !self.playing.is_empty() && !self.live.collapsed;
+        let cinema = !self.playing.is_empty() && !self.live.in_pip();
         let id = if cinema { 5 } else { self.theme };
         if self.active_theme == Some(id) {
             return;

@@ -361,6 +361,10 @@ impl App {
             if std::env::args().any(|a| a == "--cinema-test") {
                 app.channels[0].name = "SportsHub  •  Test broadcast".into();
                 app.play(0, &[]);
+                app.live.fixture = Some((
+                    "NBA".into(),
+                    "Houston Rockets vs Oklahoma City Thunder".into(),
+                ));
                 if std::env::args().any(|a| a == "--controls-test") {
                     app.demo_controls();
                 }
@@ -962,7 +966,8 @@ impl App {
         if sportshub::is_live(g.state) && hit.clicked() {
             let hits = self.matches(g);
             if let Some(&i) = hits.first() {
-                self.play(i, &hits)
+                self.play(i, &hits);
+                self.live.fixture = Some((LEAGUES[g.l].0.into(), g.title()));
             } else if self.source.configured() {
                 self.search.clear();
                 self.show_channels = true;
@@ -1370,6 +1375,40 @@ fn update_window(ctx: &Context, frame: &eframe::Frame, app: &mut App) {
     }
 }
 impl eframe::App for App {
+    #[cfg(debug_assertions)]
+    fn raw_input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
+        if !std::env::args().any(|a| a == "--back-test") || self.start.elapsed().as_secs() < 2 {
+            return;
+        }
+        let id = Id::new("back-test-step");
+        let step = ctx.data(|d| d.get_temp::<u8>(id)).unwrap_or(0);
+        if step <= 2 {
+            let pos = pos2(45., 38.);
+            input.events.push(Event::PointerMoved(pos));
+            if step > 0 {
+                input.events.push(Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: step == 1,
+                    modifiers: Modifiers::NONE,
+                });
+            }
+            ctx.data_mut(|d| d.insert_temp(id, step + 1));
+            ctx.request_repaint();
+        } else if step == 3 && self.start.elapsed().as_secs() >= 4 {
+            let idle = self.player.as_ref().and_then(|p| p.flag("idle-active"));
+            let _ = fs::write(
+                "back-check.txt",
+                format!(
+                    "stopped={} idle={idle:?} pip={}",
+                    self.playing.is_empty(),
+                    self.live.in_pip()
+                ),
+            );
+            ctx.data_mut(|d| d.insert_temp(id, 4_u8));
+        }
+    }
+
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         #[cfg(windows)]
         update_window(ctx, frame, self);
@@ -1396,10 +1435,6 @@ impl eframe::App for App {
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--preferences-test") {
             self.page = Page::Settings
-        }
-        #[cfg(debug_assertions)]
-        if std::env::args().any(|a| a == "--dock-test") {
-            self.live.collapsed = true;
         }
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--watch-test") {
@@ -1430,7 +1465,7 @@ impl eframe::App for App {
                 }
             }
         }
-        let cinema = !self.playing.is_empty() && !self.live.collapsed;
+        let cinema = !self.playing.is_empty() && !self.live.in_pip();
         if cinema {
             ctx.layer_painter(LayerId::background()).rect_filled(
                 ctx.screen_rect(),
@@ -1474,9 +1509,6 @@ impl eframe::App for App {
             ctx.request_repaint();
             return;
         }
-        if !cinema && !self.playing.is_empty() {
-            self.island(ctx);
-        }
         self.advanced(ctx);
         CentralPanel::default()
             .frame(
@@ -1495,7 +1527,7 @@ impl eframe::App for App {
                     }),
             )
             .show(ctx, |ui| {
-                if !self.playing.is_empty() && !self.live.collapsed {
+                if !self.playing.is_empty() && !self.live.in_pip() {
                     self.video(ui);
                     self.overlay(ui);
                     return;
@@ -1527,7 +1559,7 @@ impl eframe::App for App {
                     self.channel_list(ui, None)
                 }
             });
-            if close || modal.should_close() || !self.playing.is_empty() && !self.live.collapsed {
+            if close || modal.should_close() || !self.playing.is_empty() && !self.live.in_pip() {
                 self.show_channels = false;
                 self.show_table = false;
             }

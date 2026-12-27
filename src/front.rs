@@ -1,9 +1,4 @@
 use super::*;
-pub(super) fn symbol(code: u32) -> RichText {
-    RichText::new(char::from_u32(code).unwrap().to_string())
-        .font(FontId::new(15., FontFamily::Name("Icons".into())))
-}
-
 impl App {
     pub fn window_strip(&mut self, ctx: &Context) {
         TopBottomPanel::top("window")

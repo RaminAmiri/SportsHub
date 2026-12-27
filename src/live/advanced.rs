@@ -114,7 +114,6 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
         }
         self.live.tools.pip = !self.live.tools.pip;
-        self.live.collapsed = self.live.tools.pip;
     }
     pub(super) fn shortcuts(&mut self, ctx: &Context) {
         if self.playing.is_empty()
@@ -135,7 +134,7 @@ impl App {
                 p.send(&["cycle", "mute"]);
             }
         }
-        if self.live.collapsed {
+        if self.live.tools.pip {
             return;
         }
         if key(Key::F) {
@@ -266,8 +265,7 @@ impl App {
                                                 );
                                             }
                                             _ => {
-                                                self.live.tools.pip = false;
-                                                self.live.collapsed = true;
+                                                self.stop_video();
                                             }
                                         }
                                     }
@@ -278,7 +276,6 @@ impl App {
             );
             if close {
                 self.live.tools.pip = false;
-                self.live.collapsed = false;
             }
         }
         if self.live.tools.controls {
@@ -392,6 +389,7 @@ impl App {
                                 {
                                     self.live.index = index;
                                 } else {
+                                    self.live.fixture = None;
                                     self.live.queue.insert(0, c);
                                     self.live.index = 0;
                                 }

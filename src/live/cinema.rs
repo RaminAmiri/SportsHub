@@ -9,7 +9,7 @@ enum Icon {
     Pip,
     Full,
     Back,
-    Stop,
+
     Options,
 }
 fn button(ui: &mut Ui, icon: Icon, title: &str, side: f32) -> bool {
@@ -17,14 +17,18 @@ fn button(ui: &mut Ui, icon: Icon, title: &str, side: f32) -> bool {
     let p = ui.painter();
     let c = r.center();
     let main = matches!(icon, Icon::Play | Icon::Pause);
-    if main || res.hovered() {
+    if main || res.hovered() || matches!(icon, Icon::Back) {
         p.circle_filled(
             c,
             side * 0.49,
             if main {
                 Color32::WHITE
             } else {
-                Color32::from_white_alpha(48)
+                if res.hovered() {
+                    Color32::from_white_alpha(48)
+                } else {
+                    Color32::from_black_alpha(135)
+                }
             },
         );
     }
@@ -98,13 +102,6 @@ fn button(ui: &mut Ui, icon: Icon, title: &str, side: f32) -> bool {
                     ));
                 }
             }
-        }
-        Icon::Stop => {
-            p.rect_filled(
-                Rect::from_center_size(c, Vec2::splat(side * 0.36)),
-                3,
-                color,
-            );
         }
         Icon::Options => {
             for y in [-7., 0., 7.] {
@@ -188,8 +185,8 @@ impl App {
             return;
         }
         ui.set_opacity(opacity);
-        let pos = r.bottom() - side - 11.;
-        let y = pos - 15.;
+        let pos = r.bottom() - side - if compact { 12. } else { 20. };
+        let y = pos - if compact { 12. } else { 18. };
         shade(
             ui,
             Rect::from_min_max(pos2(r.left(), (y - 105.).max(r.top())), r.max),
@@ -204,26 +201,53 @@ impl App {
             let mut head = ui.new_child(
                 UiBuilder::new()
                     .max_rect(Rect::from_min_size(
-                        r.min + vec2(pad, 10.),
+                        r.min + vec2(pad, if compact { 10. } else { 17. }),
                         vec2(r.width() - 2. * pad, side),
                     ))
                     .layout(Layout::left_to_right(Align::Center)),
             );
-            if button(&mut head, Icon::Back, "Browse while watching", side) {
+            if button(&mut head, Icon::Back, "Back · Stop playback", side) {
                 self.display_mode(&ctx, false);
-                self.live.collapsed = true;
-                self.live.tools.controls = false;
+                self.stop_video();
+                return;
             }
-            let (mark, _) = head.allocate_exact_size(Vec2::splat(side * 0.74), Sense::hover());
-            style::logo(&head, mark);
-            head.add(
-                Label::new(
-                    RichText::new(&self.playing)
-                        .strong()
-                        .size(if compact { 16. } else { 22. })
-                        .color(Color32::WHITE),
-                )
-                .truncate(),
+            head.add_space(if compact { 2. } else { 7. });
+            let (category, title) = self
+                .live
+                .fixture
+                .as_ref()
+                .map(|(league, title)| (league.as_str(), title.as_str()))
+                .unwrap_or(("Live TV", self.playing.as_str()));
+            let left = head.available_rect_before_wrap().left_center();
+            let available = head.available_width();
+            let mut job = eframe::egui::text::LayoutJob::simple_singleline(
+                title.into(),
+                FontId::new(
+                    if compact { 15. } else { 20. },
+                    FontFamily::Name("Display".into()),
+                ),
+                Color32::WHITE,
+            );
+            job.wrap.max_width = available;
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let title = head.painter().layout_job(job);
+            head.painter()
+                .with_clip_rect(head.available_rect_before_wrap())
+                .text(
+                    left - vec2(0., side * 0.29),
+                    Align2::LEFT_CENTER,
+                    category.to_uppercase(),
+                    FontId::new(
+                        if compact { 10. } else { 12. },
+                        FontFamily::Name("Display".into()),
+                    ),
+                    self.accent(),
+                );
+            head.painter().galley(
+                left + vec2(0., side * 0.19 - title.size().y * 0.5),
+                title,
+                Color32::WHITE,
             );
         }
         let track = Rect::from_min_max(pos2(r.left() + pad, y - 9.), pos2(r.right() - pad, y + 9.));
@@ -251,12 +275,36 @@ impl App {
         }
         let x = track.left() + ratio * track.width();
         let hot = self.accent();
-        p.line_segment(
-            [track.left_center(), track.right_center()],
-            Stroke::new(4_f32, Color32::from_white_alpha(100)),
+        let thickness = if seek.hovered() || seek.dragged() {
+            5_f32
+        } else {
+            3_f32
+        };
+        if range.is_some() {
+            p.line_segment(
+                [track.left_center(), track.right_center()],
+                Stroke::new(thickness, Color32::from_white_alpha(90)),
+            );
+            p.line_segment(
+                [track.left_center(), pos2(x, y)],
+                Stroke::new(thickness, hot),
+            );
+            p.circle_filled(pos2(x, y), if seek.hovered() { 7. } else { 5. }, hot);
+        }
+        let right = Rect::from_center_size(
+            pos2(
+                r.right() - pad - side * 1.5 - if compact { 2. } else { 8. },
+                pos + side / 2.,
+            ),
+            vec2(side * 3. + if compact { 12. } else { 26. }, side + 4.),
         );
-        p.line_segment([track.left_center(), pos2(x, y)], Stroke::new(4_f32, hot));
-        p.circle_filled(pos2(x, y), if seek.hovered() { 7. } else { 5. }, hot);
+        p.rect_filled(right, 24, Color32::from_black_alpha(145));
+        p.rect_stroke(
+            right,
+            24,
+            Stroke::new(1_f32, Color32::from_white_alpha(38)),
+            StrokeKind::Inside,
+        );
         let mut bar = ui.new_child(
             UiBuilder::new()
                 .max_rect(Rect::from_min_size(
@@ -302,20 +350,50 @@ impl App {
                 }
             }
         }
-        if r.width() > 405. {
-            if bar
-                .add(
-                    Button::new(RichText::new("●  LIVE").strong().color(Color32::WHITE))
-                        .fill(style::rgb(0xC62D20)),
-                )
+        if bar.available_width() > side * 3. + 120. && !self.live.exhausted {
+            let delay = range
+                .zip(self.live.progress)
+                .map(|((_, hi), now)| (hi - now).max(0.) as u64)
+                .unwrap_or(0);
+            let behind = delay > 5;
+            let label = if behind {
+                format!("−{}:{:02}", delay / 60, delay % 60)
+            } else {
+                "LIVE".into()
+            };
+            let (badge, response) = bar.allocate_exact_size(vec2(78., 29.), Sense::click());
+            let p = bar.painter();
+            p.rect_filled(
+                badge,
+                15,
+                Color32::from_black_alpha(if response.hovered() { 210 } else { 140 }),
+            );
+            p.rect_stroke(
+                badge,
+                15,
+                Stroke::new(1_f32, Color32::from_white_alpha(44)),
+                StrokeKind::Inside,
+            );
+            p.circle_filled(
+                badge.left_center() + vec2(15., 0.),
+                4.,
+                if behind { hot } else { style::rgb(0xff484f) },
+            );
+            p.text(
+                badge.center() + vec2(6., 0.),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::new(12., FontFamily::Name("Display".into())),
+                Color32::WHITE,
+            );
+            if response
+                .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text("Jump to live   L")
                 .clicked()
             {
-                if let Some(p) = &self.player {
-                    if let Some((_, hi)) = range {
-                        p.seek(hi);
-                        p.send(&["set", "pause", "no"]);
-                    }
+                if let (Some(p), Some((_, hi))) = (&self.player, range) {
+                    p.seek(hi);
+                    p.send(&["set", "pause", "no"]);
                 }
             }
         }
@@ -328,11 +406,6 @@ impl App {
             }
             if button(ui, Icon::Pip, "Picture in picture   P", side) {
                 self.toggle_pip(&ctx)
-            }
-            if button(ui, Icon::Stop, "Stop", side) {
-                self.display_mode(&ctx, false);
-                self.stop_video();
-                return;
             }
         });
     }
