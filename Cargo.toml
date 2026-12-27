@@ -1,11 +1,12 @@
 [package]
 name="sportshub"
-version="0.16.0"
+version="0.17.0"
 edition="2021"
 [[bin]]
 name="SportsHub-Rust"
 path="src/main.rs"
 [dependencies]
+raw-window-handle="0.6"
 flate2="1"
 url="2"
 eframe={version="0.31",default-features=false,features=["default_fonts","glow"]}

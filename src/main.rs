@@ -407,6 +407,10 @@ impl App {
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--league-test") {
             app.selection.tab = true;
+            #[cfg(debug_assertions)]
+            if std::env::args().any(|a| a == "--europe-test") {
+                app.selection.region = "Europe".into();
+            }
             app.page = Page::Settings;
         }
         app.request_scores(false);
@@ -1219,33 +1223,31 @@ impl App {
             .show(ui, |ui| {
                 if games.is_empty() && !self.busy {
                     ui.label(if self.status.contains("unavailable") {
-                        "Schedule unavailable. Refresh to try again."
+                        "Schedule unavailable. Try Refresh in Settings."
                     } else {
                         "No matches for this date."
                     });
                 }
                 self.shelf(
                     ui,
-                    "Live now",
-                    None,
-                    games.iter().filter(|g| g.state == 1).collect(),
-                );
-                self.shelf(
-                    ui,
-                    if date == now {
-                        "Later today"
-                    } else {
-                        "Scheduled"
-                    },
-                    None,
-                    games.iter().filter(|g| g.state == 0).collect(),
-                );
-                self.shelf(
-                    ui,
                     "My teams",
                     None,
                     games.iter().filter(|g| self.favorite(g)).collect(),
                 );
+                if date == now {
+                    self.shelf(
+                        ui,
+                        "Live now",
+                        None,
+                        games.iter().filter(|g| g.state == 1).collect(),
+                    );
+                    self.shelf(
+                        ui,
+                        "Later today",
+                        None,
+                        games.iter().filter(|g| g.state == 0).collect(),
+                    );
+                }
                 let mut rows = std::collections::BTreeMap::<usize, Vec<&Game>>::new();
                 for g in &games {
                     rows.entry(g.l).or_default().push(g);
@@ -1378,6 +1380,15 @@ impl App {
     }
     fn general_settings(&mut self, ui: &mut Ui) {
         ScrollArea::vertical().show(ui,|ui|{
+            ui.horizontal_wrapped(|ui|{
+                if ui.add_enabled(!self.busy && !self.loading,Button::new("Refresh")).on_hover_text("Reload matches, channels and guide").clicked(){
+                    self.selection.dirty=false;
+                    self.refresh();
+                    self.sources();
+                }
+                if self.busy || self.loading {ui.spinner();}
+                ui.weak(&self.status);
+            });
             if ui.checkbox(&mut self.hide,"Hide scores").changed(){self.save_config()}
  ui.collapsing("Appearance",|ui|self.themes(ui));
             ui.add_space(8.);
@@ -1448,8 +1459,74 @@ impl App {
     }
 }
 
+#[cfg(windows)]
+fn round_window(ctx: &Context, frame: &eframe::Frame) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowRect(hwnd: isize, rect: *mut [i32; 4]) -> i32;
+        fn SetWindowRgn(hwnd: isize, region: isize, redraw: i32) -> i32;
+    }
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateRoundRectRgn(
+            left: i32,
+            top: i32,
+            right: i32,
+            bottom: i32,
+            w: i32,
+            h: i32,
+        ) -> isize;
+        fn DeleteObject(obj: isize) -> i32;
+    }
+    let Ok(handle) = frame.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(win) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = win.hwnd.get();
+    let diameter = ctx.input(|i| {
+        let v = i.viewport();
+        if v.maximized == Some(true) || v.fullscreen == Some(true) {
+            0
+        } else {
+            (28. * v.native_pixels_per_point.unwrap_or(1.)).round() as i32
+        }
+    });
+    let mut rect = [0; 4];
+    // The frame owns the HWND for this call. Windows takes the region only on success.
+    unsafe {
+        if GetWindowRect(hwnd, &mut rect) == 0 {
+            return;
+        }
+        let w = rect[2] - rect[0];
+        let h = rect[3] - rect[1];
+        let key = Id::new("window-region");
+        let state = (hwnd, w, h, diameter);
+        if w <= 0 || h <= 0 || ctx.data(|d| d.get_temp(key)) == Some(state) {
+            return;
+        }
+        let region = if diameter == 0 {
+            0
+        } else {
+            let r = CreateRoundRectRgn(0, 0, w + 1, h + 1, diameter, diameter);
+            if r == 0 {
+                return;
+            }
+            r
+        };
+        if SetWindowRgn(hwnd, region, 1) != 0 {
+            ctx.data_mut(|d| d.insert_temp(key, state));
+        } else if region != 0 {
+            DeleteObject(region);
+        }
+    }
+}
 impl eframe::App for App {
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        round_window(ctx, frame);
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--cinema-test") {
             self.live.hud = None;

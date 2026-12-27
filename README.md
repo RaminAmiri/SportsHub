@@ -4,6 +4,14 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.17.0
+
+My teams comes first. Live now and Later today appear only on today's page. Other dates show followed teams and league rows. Refresh matches and channels from Settings → General.
+
+In Settings → Sports & Leagues, choose a continent, then a country and its leagues. Continental competitions lists regional tournaments. International contains worldwide events. Use the path above the list to go back. Search or use Selected only to jump straight to leagues within the current selection.
+
+The window has rounded corners when restored and fills the screen when maximized.
+
 ## Version 0.16.0
 
 In Matches, choose a date and drag a row sideways to browse its posters. Live now and Later today appear above the league rows when available. Click a poster to watch or see details. Hold or right-click for options. Open Standings beside a league name. Channels appears after IPTV setup.

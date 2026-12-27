@@ -48,15 +48,6 @@ impl App {
                             self.search.clear();
                         }
                     }
-                    if self.page == Page::Watch
-                        && ui
-                            .add(Button::new(symbol(0xe72c)).frame(false))
-                            .on_hover_text("Refresh")
-                            .clicked()
-                    {
-                        self.refresh();
-                        self.sources();
-                    }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         for (i, col) in [0xff605c, 0xffbd44, 0x36ce59].iter().enumerate() {
                             let (r, hit) = ui.allocate_exact_size(vec2(15., 21.), Sense::click());
