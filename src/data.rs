@@ -83,6 +83,9 @@ pub struct Game {
 }
 impl Game {
     pub fn title(&self) -> String {
+        if self.id.starts_with("guide/") {
+            return self.a.name.clone();
+        }
         format!("{} vs {}", self.a.name, self.b.name)
     }
     pub fn day(&self) -> NaiveDate {
@@ -99,7 +102,10 @@ impl Game {
     }
 }
 pub fn individual(l: usize) -> bool {
-    matches!(LEAGUES[l].1.split('/').next(), Some("tennis" | "mma"))
+    matches!(
+        LEAGUES[l].1.split('/').next(),
+        Some("tennis" | "mma" | "guide")
+    )
 }
 fn athlete(c: &V, tennis: bool) -> Option<Team> {
     let a = &c["athlete"];
@@ -259,6 +265,90 @@ pub struct Channel {
     pub group: String,
     pub now: String,
     pub programs: Vec<(i64, i64, String)>,
+}
+
+pub struct Broadcast {
+    pub game: Game,
+    pub end: i64,
+    pub channels: Vec<usize>,
+}
+// Index once per guide update. The guide provides broadcast times, not bout results.
+pub fn fights(channels: &[Channel]) -> Vec<Broadcast> {
+    let mut events = std::collections::BTreeMap::new();
+    let ids = ["guide/kickboxing", "guide/muay-thai", "guide/boxing"]
+        .map(|path| LEAGUES.iter().position(|l| l.1 == path).unwrap());
+    for (index, c) in channels.iter().enumerate() {
+        for (start, end, title) in &c.programs {
+            let lower = title.to_ascii_lowercase();
+            if !lower.contains("box") && !lower.contains("muay") {
+                continue;
+            }
+            let normalized = format!(" {} ", words(&lower));
+            let l = if normalized.contains(" kickboxing ") || normalized.contains(" kick boxing ") {
+                ids[0]
+            } else if normalized.contains(" muay thai ") || normalized.contains(" muaythai ") {
+                ids[1]
+            } else if (normalized.contains(" boxing ")
+                || normalized.contains(" boxeo ")
+                || normalized.contains(" boxe "))
+                && !normalized.contains(" boxing day ")
+            {
+                ids[2]
+            } else {
+                continue;
+            };
+            let Some(time) = chrono::DateTime::from_timestamp(*start, 0) else {
+                continue;
+            };
+            let entry = events
+                .entry((*start, *end, normalized))
+                .or_insert_with(|| Broadcast {
+                    game: Game {
+                        l,
+                        id: format!("{}:{start}:{title}", LEAGUES[l].1),
+                        a: Team {
+                            name: title.clone(),
+                            ..Default::default()
+                        },
+                        b: Team::default(),
+                        start: time.with_timezone(&Local),
+                        state: 0,
+                        status: String::new(),
+                        networks: vec![],
+                    },
+                    end: *end,
+                    channels: vec![],
+                });
+            if entry.channels.last() != Some(&index) {
+                entry.channels.push(index);
+            }
+        }
+    }
+    events.into_values().collect()
+}
+#[test]
+fn guide_fight_types() {
+    let c = Channel {
+        programs: [
+            "Boxing: A vs B",
+            "GLORY Kickboxing",
+            "Muay Thai",
+            "Boxing Day football",
+            "Unboxing",
+            "Cycling",
+        ]
+        .iter()
+        .map(|s| (10, 20, s.to_string()))
+        .collect(),
+        ..Default::default()
+    };
+    let events = fights(&[c.clone(), c]);
+    assert_eq!(events.len(), 3);
+    for event in &events {
+        assert_eq!(event.channels, vec![0, 1]);
+        assert!(event.game.title().len() > 0);
+    }
+    assert!(events.iter().any(|e| LEAGUES[e.game.l].0 == "Kickboxing"));
 }
 pub fn playlist(s: &str) -> Vec<Channel> {
     let mut channels = vec![];

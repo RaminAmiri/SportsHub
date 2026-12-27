@@ -190,6 +190,7 @@ struct App {
     logos: HashMap<(String, u32), Option<(TextureHandle, bool)>>,
     waiting: HashSet<(String, u32)>,
     channels: Vec<Channel>,
+    fights: Vec<Broadcast>,
     source: Source,
     draft: Source,
     guide_rows: [Vec<String>; 2],
@@ -301,6 +302,7 @@ impl App {
             logos: HashMap::new(),
             waiting: HashSet::new(),
             channels: vec![],
+            fights: vec![],
             draft: source.clone(),
             guide_rows: [&source.guide, &source.custom]
                 .map(|v| v.lines().map(str::to_owned).collect()),
@@ -440,6 +442,9 @@ impl App {
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--league-test") {
             app.section = Section::Sports;
+            if std::env::args().any(|a| a == "--fighting-test") {
+                app.selection.sport = Some("mma");
+            }
             #[cfg(debug_assertions)]
             if std::env::args().any(|a| a == "--europe-test") {
                 app.selection.region = "Europe".into();
@@ -488,6 +493,7 @@ impl App {
             for (l, (_, path)) in LEAGUES.iter().enumerate() {
                 if !enabled.contains(&l)
                     || self.filter.is_some_and(|id| id != l)
+                    || path.starts_with("guide/")
                     || (bulk && path.starts_with("soccer/"))
                 {
                     continue;
@@ -676,6 +682,7 @@ impl App {
                 Msg::Upgrade(label) => self.upgrade = label,
                 Msg::Cached(src, channels) => {
                     if src == self.source && self.channels.is_empty() {
+                        self.fights = fights(&channels);
                         self.channels = channels;
                         self.refresh_source_search();
 
@@ -743,6 +750,7 @@ impl App {
                                 self.save_config()
                             }
                         }
+                        self.fights = fights(&c);
                         self.channels = c;
                         self.refresh_source_search();
                     }
@@ -845,6 +853,15 @@ impl App {
         self.fav.contains(&key(g.l, &g.a)) || self.fav.contains(&key(g.l, &g.b))
     }
     fn matches(&self, g: &Game) -> Vec<usize> {
+        if g.id.starts_with("guide/") {
+            return self
+                .fights
+                .iter()
+                .find(|f| f.game.id == g.id)
+                .map(|f| f.channels.clone())
+                .unwrap_or_default();
+        }
+
         let mut hits: Vec<_> = self
             .channels
             .iter()
@@ -938,54 +955,73 @@ impl App {
                 muted
             },
         );
-        for (t, dir) in [(&g.a, -1.), (&g.b, 1.)] {
-            let cx = x + dir * w * 0.325;
-            let center = pos2(cx, y + 68.);
-            let pixels = physical_size(48., ui.ctx().pixels_per_point());
-            if !matches!(self.logos.get(&(t.logo.clone(), pixels)), Some(Some(_))) {
-                let initials: String = t
-                    .name
-                    .split_whitespace()
-                    .filter_map(|word| word.chars().next())
-                    .take(2)
-                    .collect();
-                p.circle_filled(center, 22., Color32::from_white_alpha(16));
-                text(center, Align2::CENTER_CENTER, &initials, 15., 40., muted);
-            }
-            self.logo(ui, t, center, 48.);
-            let name = if t.code.is_empty() || t.name.chars().count() < 13 {
-                &t.name
-            } else {
-                &t.code
-            };
+        if g.id.starts_with("guide/") {
             text(
-                pos2(cx, y + 112.),
+                pos2(x, y + 60.),
                 Align2::CENTER_CENTER,
-                name,
-                13.,
-                w * 0.34,
+                &g.a.name,
+                16.,
+                w - 24.,
                 Color32::WHITE,
             );
-        }
-        let score = g.score(self.hide);
-        let size = (w * 0.65 / score.chars().count().max(1) as f32).clamp(11., 22.);
-        text(
-            pos2(x, y + 66.),
-            Align2::CENTER_CENTER,
-            &score,
-            size,
-            w * 0.65 - 52.,
-            if live { accent } else { Color32::WHITE },
-        );
-        if live && !self.hide {
             text(
-                pos2(x, y + 89.),
+                pos2(x, y + 100.),
                 Align2::CENTER_CENTER,
-                &g.status,
-                11.,
-                w * 0.65 - 48.,
-                muted,
+                &format!("TV guide · {}", g.start.format("%H:%M")),
+                13.,
+                w - 24.,
+                accent,
             );
+        } else {
+            for (t, dir) in [(&g.a, -1.), (&g.b, 1.)] {
+                let cx = x + dir * w * 0.325;
+                let center = pos2(cx, y + 68.);
+                let pixels = physical_size(48., ui.ctx().pixels_per_point());
+                if !matches!(self.logos.get(&(t.logo.clone(), pixels)), Some(Some(_))) {
+                    let initials: String = t
+                        .name
+                        .split_whitespace()
+                        .filter_map(|word| word.chars().next())
+                        .take(2)
+                        .collect();
+                    p.circle_filled(center, 22., Color32::from_white_alpha(16));
+                    text(center, Align2::CENTER_CENTER, &initials, 15., 40., muted);
+                }
+                self.logo(ui, t, center, 48.);
+                let name = if t.code.is_empty() || t.name.chars().count() < 13 {
+                    &t.name
+                } else {
+                    &t.code
+                };
+                text(
+                    pos2(cx, y + 112.),
+                    Align2::CENTER_CENTER,
+                    name,
+                    13.,
+                    w * 0.34,
+                    Color32::WHITE,
+                );
+            }
+            let score = g.score(self.hide);
+            let size = (w * 0.65 / score.chars().count().max(1) as f32).clamp(11., 22.);
+            text(
+                pos2(x, y + 66.),
+                Align2::CENTER_CENTER,
+                &score,
+                size,
+                w * 0.65 - 52.,
+                if live { accent } else { Color32::WHITE },
+            );
+            if live && !self.hide {
+                text(
+                    pos2(x, y + 89.),
+                    Align2::CENTER_CENTER,
+                    &g.status,
+                    11.,
+                    w * 0.65 - 48.,
+                    muted,
+                );
+            }
         }
         if sportshub::is_live(g.state) && hit.clicked() {
             let hits = self.matches(g);
@@ -1072,7 +1108,7 @@ impl App {
         }
         let date = self.date;
         let now = today();
-        let games: Vec<_> = self
+        let mut games: Vec<_> = self
             .games
             .iter()
             .filter(|g| {
@@ -1081,6 +1117,23 @@ impl App {
             })
             .cloned()
             .collect();
+        let timestamp = Local::now().timestamp();
+        let old_count = games.len();
+        for event in &self.fights {
+            if !self.selection.enabled.contains(&event.game.l) || timestamp >= event.end {
+                continue;
+            }
+            let live = timestamp >= event.game.start.timestamp();
+            if event.game.day() != date && !(date == now && live) {
+                continue;
+            }
+            let mut game = event.game.clone();
+            game.state = i32::from(live);
+            games.push(game);
+        }
+        if games.len() != old_count {
+            games.sort_by_key(|g| g.start);
+        }
         ScrollArea::vertical()
             .id_salt(("feed", date))
             .auto_shrink(false)

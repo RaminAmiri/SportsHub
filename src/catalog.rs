@@ -268,6 +268,9 @@ pub const LEAGUES:&[(&str,&str)]=&[
 ("LFA","mma/lfa"),
 ("Cage Warriors","mma/cage-warriors"),
 ("ONE Championship","mma/ofc"),
+("Boxing","guide/boxing"),
+("Kickboxing","guide/kickboxing"),
+("Muay Thai","guide/muay-thai"),
 ];
 // Index, ESPN league UID, region, crest URL, official competition name.
 pub const FOOTBALL:&[(usize,&str,&str,&str,&str)]=&[

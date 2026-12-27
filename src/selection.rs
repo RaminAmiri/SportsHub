@@ -6,11 +6,14 @@ const SPORTS: &[(&str, &str)] = &[
     ("Ice hockey", "hockey"),
     ("Baseball", "baseball"),
     ("Tennis", "tennis"),
-    ("MMA", "mma"),
+    ("Fighting", "mma"),
     ("Cricket", "cricket"),
     ("Volleyball", "volleyball"),
 ];
 fn sport_key(path: &str) -> &str {
+    if path.starts_with("guide/") {
+        return "mma";
+    }
     path.split('/').next().unwrap_or_default()
 }
 
@@ -140,6 +143,178 @@ impl Selection {
             }
         }
     }
+    fn sport_rows(&mut self, ui: &mut Ui, accent: Color32) {
+        let mut rows = Vec::new();
+        let mut drag = None;
+        let step = 54. + ui.spacing().item_spacing.y;
+        for index in 0..self.order.len() {
+            let (r, hit) = ui.allocate_exact_size(
+                vec2(ui.available_width() - 10., 54.),
+                Sense::click_and_drag(),
+            );
+            if hit.dragged() || hit.drag_stopped() {
+                if let Some(pointer) = ui.input(|i| i.pointer.latest_pos()) {
+                    let offset_id = hit.id.with("grip");
+                    let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pointer);
+                    let offset = ui.data_mut(|data| {
+                        if hit.drag_started() {
+                            data.insert_temp(offset_id, origin.y - r.center().y);
+                        }
+                        data.get_temp::<f32>(offset_id).unwrap_or(0.)
+                    });
+                    let dy = pointer.y - offset - r.center().y;
+                    let target = (index as isize + (dy / step).round() as isize)
+                        .clamp(0, self.order.len() as isize - 1)
+                        as usize;
+                    drag = Some((index, target, dy, hit.drag_stopped()));
+                    if hit.dragged() {
+                        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                        let clip = ui.clip_rect();
+                        let speed = if pointer.y < clip.top() + 25. {
+                            9.
+                        } else if pointer.y > clip.bottom() - 25. {
+                            -9.
+                        } else {
+                            0.
+                        };
+                        if speed != 0. {
+                            ui.scroll_with_delta(vec2(0., speed));
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                }
+            }
+            rows.push((r, hit));
+        }
+        // Keep hit boxes fixed. Draw the lifted row last, over the sliding neighbours.
+        let mut indices: Vec<_> = (0..rows.len()).collect();
+        if let Some((from, to, _, _)) = drag {
+            let slot = rows[to].0;
+            ui.painter()
+                .rect_filled(slot, 8, accent.gamma_multiply(0.09));
+            indices.remove(from);
+            indices.push(from);
+        }
+        for index in indices {
+            let (base, hit) = &rows[index];
+            let key = self.order[index];
+            let sport = SPORTS.iter().find(|s| s.1 == key).unwrap().0;
+            let mut slot = index;
+            let mut lifted = false;
+            let mut shift = 0.;
+            if let Some((from, to, dy, _)) = drag {
+                if index == from {
+                    lifted = true;
+                    shift = dy;
+                } else if index > from && index <= to {
+                    slot -= 1;
+                } else if index < from && index >= to {
+                    slot += 1;
+                }
+            }
+            let id = ui.id().with(("sport-y", key));
+            let y = ui.ctx().animate_value_with_time(
+                id,
+                if lifted {
+                    index as f32 + shift / step
+                } else {
+                    slot as f32
+                },
+                if lifted { 0.001 } else { 0.15 },
+            );
+            let r = base.translate(vec2(
+                0.,
+                if lifted {
+                    shift
+                } else {
+                    (y - index as f32) * step
+                },
+            ));
+            let p = ui.painter();
+            if lifted {
+                p.rect_filled(
+                    r.translate(vec2(0., 4.)).expand(2.),
+                    10,
+                    Color32::from_black_alpha(90),
+                );
+                p.rect_filled(r, 9, ui.visuals().panel_fill);
+                p.rect_filled(r, 9, accent.gamma_multiply(0.15));
+                p.rect_stroke(r, 9, Stroke::new(1_f32, accent), StrokeKind::Inside);
+            } else {
+                if hit.hovered() && drag.is_none() {
+                    p.rect_filled(r, 7, Color32::from_white_alpha(12));
+                }
+                p.hline(
+                    r.x_range(),
+                    r.bottom() + 3.,
+                    Stroke::new(1_f32, Color32::from_white_alpha(16)),
+                );
+            }
+            let mut total = 0;
+            let mut count = 0;
+            for (i, (_, path)) in LEAGUES.iter().enumerate() {
+                if sport_key(path) == key {
+                    total += 1;
+                    count += usize::from(self.enabled.contains(&i));
+                }
+            }
+            let subtitle = format!(
+                "{count} of {total} {}",
+                if total == 1 {
+                    "competition"
+                } else {
+                    "competitions"
+                }
+            );
+            for x in [10., 15.] {
+                for y in [-5., 0., 5.] {
+                    p.circle_filled(
+                        r.left_center() + vec2(x, y),
+                        1.4,
+                        if hit.hovered() || hit.dragged() {
+                            accent
+                        } else {
+                            Color32::GRAY
+                        },
+                    );
+                }
+            }
+            let left = r.left_center() + vec2(30., 0.);
+            p.text(
+                left - vec2(0., 10.),
+                Align2::LEFT_CENTER,
+                sport,
+                FontId::new(16., FontFamily::Name("Display".into())),
+                Color32::WHITE,
+            );
+            p.text(
+                left + vec2(0., 11.),
+                Align2::LEFT_CENTER,
+                subtitle,
+                FontId::proportional(13.),
+                Color32::from_gray(172),
+            );
+            let at = r.right_center() - vec2(32., 0.);
+            p.text(
+                at,
+                Align2::CENTER_CENTER,
+                "›",
+                FontId::proportional(27.),
+                accent,
+            );
+            if drag.is_none() && hit.clone().on_hover_cursor(CursorIcon::Grab).clicked() {
+                if key == "soccer" {
+                    self.football = true;
+                } else {
+                    self.sport = Some(key);
+                }
+            }
+        }
+        if let Some((from, to, _, true)) = drag {
+            let item = self.order.remove(from);
+            self.order.insert(to, item);
+        }
+    }
     fn controls(&mut self, ui: &mut Ui, accent: Color32) {
         ui.horizontal_wrapped(|ui| {
             ui.add(
@@ -196,6 +371,10 @@ impl Selection {
         let mut others = 0;
         if !self.football && self.region.is_empty() {
             ui.add_space(4.);
+            if !flat && self.sport.is_none() {
+                self.sport_rows(ui, accent);
+                return;
+            }
             for index in 0..self.order.len() {
                 let key = self.order[index];
                 let sport = SPORTS.iter().find(|s| s.1 == key).unwrap().0;
@@ -236,115 +415,32 @@ impl Selection {
                                 }
                             }
                         });
-                        for i in ids {
-                            self.check(ui, i, LEAGUES[i].0);
+                        if key == "mma" {
+                            for (guide, label) in [(false, "MMA"), (true, "TV guide")] {
+                                let subset: Vec<_> = ids
+                                    .iter()
+                                    .copied()
+                                    .filter(|&i| LEAGUES[i].1.starts_with("guide/") == guide)
+                                    .collect();
+                                if subset.is_empty() {
+                                    continue;
+                                }
+                                ui.add_space(6.);
+                                ui.strong(label);
+                                if guide {
+                                    ui.weak("Broadcasts from your IPTV program guide");
+                                }
+                                for i in subset {
+                                    self.check(ui, i, LEAGUES[i].0);
+                                }
+                            }
+                        } else {
+                            for i in ids {
+                                self.check(ui, i, LEAGUES[i].0);
+                            }
                         }
                     });
                     continue;
-                }
-                let mut total = 0;
-                let mut count = 0;
-                for (i, (_, path)) in LEAGUES.iter().enumerate() {
-                    if sport_key(path) == key {
-                        total += 1;
-                        count += usize::from(self.enabled.contains(&i));
-                    }
-                }
-                let subtitle = format!(
-                    "{count} of {total} {}",
-                    if total == 1 {
-                        "competition"
-                    } else {
-                        "competitions"
-                    }
-                );
-                let (r, hit) = ui.allocate_exact_size(
-                    vec2(ui.available_width() - 10., 54.),
-                    Sense::click_and_drag(),
-                );
-                if hit.dragged() || hit.drag_stopped() {
-                    if let Some(pos) = ui.input(|i| i.pointer.latest_pos()) {
-                        let step = r.height() + ui.spacing().item_spacing.y;
-                        let slot = ((pos.y - r.top()) / step).floor() as isize + index as isize;
-                        let target = slot.clamp(0, self.order.len() as isize - 1) as usize;
-                        if hit.drag_stopped() {
-                            let item = self.order.remove(index);
-                            self.order.insert(target, item);
-                        } else {
-                            let viewport = ui.clip_rect();
-                            let speed = if pos.y < viewport.top() + 25. {
-                                9.
-                            } else if pos.y > viewport.bottom() - 25. {
-                                -9.
-                            } else {
-                                0.
-                            };
-                            if speed != 0. {
-                                ui.scroll_with_delta(vec2(0., speed));
-                                ui.ctx().request_repaint();
-                            }
-                            let y = r.top()
-                                + (target as f32 - index as f32) * step
-                                + if target > index { step } else { 0. }
-                                - ui.spacing().item_spacing.y / 2.;
-                            ui.painter()
-                                .hline(r.x_range(), y, Stroke::new(2_f32, accent));
-                        }
-                    }
-                }
-                let p = ui.painter();
-
-                if hit.hovered() {
-                    p.rect_filled(r, 7, Color32::from_white_alpha(12));
-                }
-                p.hline(
-                    r.x_range(),
-                    r.bottom() + 3.,
-                    Stroke::new(1_f32, Color32::from_white_alpha(16)),
-                );
-                for x in [10., 15.] {
-                    for y in [-5., 0., 5.] {
-                        p.circle_filled(
-                            r.left_center() + vec2(x, y),
-                            1.4,
-                            if hit.hovered() || hit.dragged() {
-                                accent
-                            } else {
-                                Color32::GRAY
-                            },
-                        );
-                    }
-                }
-                let left = r.left_center() + vec2(30., 0.);
-                p.text(
-                    left - vec2(0., 10.),
-                    Align2::LEFT_CENTER,
-                    sport,
-                    FontId::new(16., FontFamily::Name("Display".into())),
-                    Color32::WHITE,
-                );
-                p.text(
-                    left + vec2(0., 11.),
-                    Align2::LEFT_CENTER,
-                    subtitle,
-                    FontId::proportional(13.),
-                    Color32::from_gray(172),
-                );
-                let at = r.right_center() - vec2(32., 0.);
-                p.text(
-                    at,
-                    Align2::CENTER_CENTER,
-                    "›",
-                    FontId::proportional(27.),
-                    accent,
-                );
-                if hit.on_hover_cursor(CursorIcon::Grab).clicked() {
-                    if key == "soccer" {
-                        self.football = true;
-                    } else {
-                        self.sport = Some(key);
-                    }
-                    return;
                 }
             }
             if self.sport.is_some() {
@@ -540,7 +636,7 @@ mod tests {
         assert_eq!(defaults().len(), 20);
     }
     #[test]
-    fn drag_mma_to_second() {
+    fn drag_fighting_to_second() {
         let ctx = Context::default();
         let mut fonts = FontDefinitions::default();
         fonts.families.insert(
@@ -550,7 +646,7 @@ mod tests {
         ctx.set_fonts(fonts);
         let mut selection = Selection::load(&Value::Null);
         let mut frame = |events| {
-            let _ = ctx.run(
+            let output = ctx.run(
                 RawInput {
                     events,
                     ..Default::default()
@@ -562,6 +658,13 @@ mod tests {
                     });
                 },
             );
+            output
+                .shapes
+                .into_iter()
+                .find_map(|shape| match shape.shape {
+                    Shape::Text(t) if t.galley.text() == "Fighting" => Some(t.pos.y),
+                    _ => None,
+                })
         };
         let press = |pos, pressed| Event::PointerButton {
             pos,
@@ -572,8 +675,9 @@ mod tests {
         let from = pos2(70., 450.);
         let to = pos2(70., 140.);
         frame(vec![]);
-        frame(vec![Event::PointerMoved(from), press(from, true)]);
-        frame(vec![Event::PointerMoved(to)]);
+        let initial = frame(vec![Event::PointerMoved(from), press(from, true)]).unwrap();
+        let lifted = frame(vec![Event::PointerMoved(to)]).unwrap();
+        assert!((lifted - initial - (to.y - from.y)).abs() < 1.);
         frame(vec![press(to, false)]);
         assert_eq!(selection.order[1], "mma");
         assert!(selection.sport.is_none());
@@ -592,7 +696,13 @@ mod tests {
         let teams = load_teams(&profile);
         assert_eq!(
             teams,
-            HashSet::from(["1:9".to_string(), format!("{}:5", LEAGUES.len() - 1)])
+            HashSet::from([
+                "1:9".to_string(),
+                format!(
+                    "{}:5",
+                    LEAGUES.iter().position(|l| l.1 == "mma/ofc").unwrap()
+                )
+            ])
         );
         assert_eq!(
             load_teams(&json!({"catalog_version":2,"teams":teams})),
