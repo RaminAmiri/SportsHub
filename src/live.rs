@@ -159,7 +159,7 @@ impl App {
     }
     pub(super) fn island(&mut self, ctx: &Context) {
         TopBottomPanel::bottom("island")
-            .frame(Frame::NONE.fill(BG).inner_margin(10))
+            .frame(Frame::NONE.inner_margin(10))
             .show(ctx, |ui| {
                 if self.playing.is_empty() {
                     ui.horizontal(|ui| {
@@ -180,7 +180,7 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.add_space(((ui.available_width() - w) / 2.).max(0.));
                     Frame::NONE
-                        .fill(Color32::from_rgb(24, 39, 49))
+                        .fill(Color32::from_rgba_unmultiplied(33, 55, 73, 182))
                         .stroke(Stroke::new(1_f32, Color32::from_white_alpha(50)))
                         .corner_radius(26)
                         .inner_margin(10)

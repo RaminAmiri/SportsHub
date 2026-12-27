@@ -4,6 +4,10 @@
 
 Open windows/SportsHub.exe with libmpv-2.dll beside it. Keep this folder writable. The app creates its own profile folder beside the executable. No Flutter or Dart installation is needed.
 
+## Version 0.3.0
+
+Home now features a spotlight carousel. Follow a team with the star in the match panel or match details. Live and upcoming favorites take priority on Today, even beyond the three-day schedule when the provider lists later fixtures. Choose a different date to focus the carousel on that day. Use Details to inspect a match without starting playback. The interface uses layered translucent panels and gradients drawn by egui.
+
 ## First use
 
 - Home loads scores from ESPN public endpoints for twelve competitions. Click Refresh to reload the selected schedule, M3U channels and XMLTV listings. Feed availability and league coverage vary.

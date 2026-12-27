@@ -60,6 +60,7 @@ enum Page {
     Teams,
     Settings,
 }
+mod glass;
 mod live;
 use live::Live;
 struct App {
@@ -110,7 +111,19 @@ impl App {
         v.panel_fill = BG;
         v.window_fill = Color32::from_rgb(16, 29, 41);
         v.override_text_color = Some(Color32::WHITE);
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(28, 44, 57);
+        v.widgets.inactive.weak_bg_fill = Color32::from_rgba_unmultiplied(98, 140, 162, 50);
+        v.window_stroke = Stroke::new(1_f32, Color32::from_white_alpha(18));
+        v.widgets.hovered.weak_bg_fill = Color32::from_white_alpha(36);
+        v.widgets.hovered.bg_stroke = Stroke::new(1_f32, M);
+        for widget in [
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+            &mut v.widgets.open,
+        ] {
+            widget.corner_radius = CornerRadius::same(16);
+        }
+        v.window_corner_radius = CornerRadius::same(24);
         v.selection.bg_fill = Color32::from_rgb(30, 99, 91);
         ctx.set_visuals(v);
         ctx.style_mut(|s| {
@@ -482,7 +495,14 @@ impl App {
     }
 
     fn poster(&mut self, ui: &mut Ui, g: &Game, w: f32, h: f32, detail: bool) {
-        let (rect, r) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+        let (rect, r) = ui.allocate_exact_size(
+            vec2(w, h),
+            if detail {
+                Sense::hover()
+            } else {
+                Sense::click()
+            },
+        );
         if !ui.is_rect_visible(rect) {
             return;
         }
@@ -501,7 +521,10 @@ impl App {
         if hover {
             ui.ctx().request_repaint_after(Duration::from_millis(80))
         }
-        let boxr = rect.shrink(if big || detail { 0. } else { 4. });
+        let zoom = ui
+            .ctx()
+            .animate_bool_with_time(r.id.with("zoom"), big, 0.22);
+        let boxr = rect.shrink(if detail { 0. } else { 4. * (1. - zoom) });
         let c = boxr.center();
         let painter = ui.painter().clone();
         let p = &painter;
@@ -533,7 +556,7 @@ impl App {
         for (side, team) in [(-1., &g.a), (1., &g.b)] {
             if let Some(bytes) = self.logos.get(&team.logo).filter(|b| !b.is_empty()) {
                 let image = Image::from_bytes(format!("bytes://{}.png", team.logo), bytes.clone())
-                    .tint(Color32::from_white_alpha(3));
+                    .tint(Color32::from_white_alpha(if detail { 5 } else { 3 }));
                 let mut art = ui.new_child(UiBuilder::new().max_rect(boxr));
                 art.set_clip_rect(ui.clip_rect().intersect(boxr.shrink(5.)));
                 image.paint_at(
@@ -666,7 +689,7 @@ impl App {
                 }
             });
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("‹").clicked() {
                 self.date -= Days::days(1);
                 self.refresh()
@@ -737,26 +760,7 @@ impl App {
             if self.page == Page::Teams && self.fav.is_empty() {
                 ui.heading("Follow a team from Standings to see its upcoming games.");
             }
-            if let Some(g) = featured.first() {
-                ui.label(
-                    RichText::new("★   MY TEAMS    /    NEXT MATCH")
-                        .color(M)
-                        .strong(),
-                );
-                let pos = ui.next_widget_position();
-                self.poster(ui, g, ui.available_width(), 260., true);
-                let click = ui.interact(
-                    Rect::from_min_size(pos, vec2(ui.available_width(), 260.)),
-                    ui.id().with("feature"),
-                    Sense::click(),
-                );
-                if click.clicked() || click.secondary_clicked() {
-                    self.open(g, click.secondary_clicked())
-                }
-                if ui.button("Match details").clicked() {
-                    self.open(g, false)
-                }
-            }
+            self.spotlight(ui, &games);
             let mut count = 0;
             for (k, name) in ["Live now", "Scheduled", "Tomorrow", "In two days", "Final"]
                 .iter()
@@ -995,6 +999,12 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.poll(ctx);
         #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--details-test") && self.dialog.is_none() {
+            if let Some(g) = self.games.iter().find(|g| g.state == 0).cloned() {
+                self.dialog = Some((g, false))
+            }
+        }
+        #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--snapshot") && self.start.elapsed().as_secs() > 6 {
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
             {
@@ -1016,8 +1026,9 @@ impl eframe::App for App {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.dialog = None
         }
+        glass::backdrop(ctx);
         TopBottomPanel::top("chrome")
-            .frame(Frame::NONE.fill(BG).inner_margin(9))
+            .frame(Frame::NONE.inner_margin(9))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if ui.button("‹").on_hover_text("Back").clicked() {
@@ -1115,45 +1126,21 @@ impl eframe::App for App {
         }
         self.island(ctx);
         CentralPanel::default()
-            .frame(Frame::NONE.fill(BG).inner_margin(18))
+            .frame(Frame::NONE.inner_margin(18))
             .show(ctx, |ui| {
                 if !self.playing.is_empty() && !self.live.collapsed {
                     self.video(ui);
                     return;
                 }
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("SportsHub").size(24.).strong().color(M));
-                    ui.add_space(12.);
-                    for (p, label) in [
-                        (Page::Home, "Home"),
-                        (Page::Teams, "My Teams"),
-                        (Page::Table, "Standings"),
-                        (Page::Guide, "Live TV"),
-                        (Page::Settings, "Settings"),
-                    ] {
-                        if ui
-                            .add(
-                                Button::new(
-                                    RichText::new(label).strong().color(if self.page == p {
-                                        BG
-                                    } else {
-                                        Color32::WHITE
-                                    }),
-                                )
-                                .fill(if self.page == p {
-                                    M
-                                } else {
-                                    Color32::from_rgb(25, 39, 52)
-                                })
-                                .corner_radius(18),
-                            )
-                            .clicked()
-                        {
-                            self.go(p)
-                        }
-                    }
-                });
-                ui.add_space(9.);
+                self.navigation(ui);
+                let t = ctx.animate_value_with_time(
+                    Id::new("switch-page"),
+                    self.page as u8 as f32,
+                    0.2,
+                );
+                let delta = (t - self.page as u8 as f32).abs().min(1.);
+                ui.add_space(3. + 9. * delta);
+                ui.set_opacity(1. - 0.38 * delta);
                 match self.page {
                     Page::Home | Page::Teams => self.home(ui),
                     Page::Table => self.tables(ui),
@@ -1161,18 +1148,30 @@ impl eframe::App for App {
                     Page::Settings => self.settings(ui),
                 }
             });
-        if let Some((g, menu)) = self.dialog.clone() {
-            let modal = Modal::new(Id::new("fixture")).show(ctx, |ui| {
+        if let Some((mut g, menu)) = self.dialog.clone() {
+            if let Some(latest) = self.games.iter().find(|v| v.id == g.id && v.l == g.l) {
+                g = latest.clone();
+            }
+            let modal = Modal::new(Id::new("fixture")).frame(glass::glass().fill(Color32::from_rgba_unmultiplied(15,28,43,247)).inner_margin(18)).show(ctx, |ui| {
                 let w = (ctx.screen_rect().width() - 70.).min(755.);
                 ui.set_width(w);
                 ScrollArea::vertical()
-                    .max_height(ctx.screen_rect().height() - 75.)
+                    .min_scrolled_height((ctx.screen_rect().height()-95.).clamp(100.,490.)).max_height(ctx.screen_rect().height() - 75.)
                     .show(ui, |ui| {
-                        self.poster(ui, &g, w, 255., true);
+                        ui.horizontal(|ui|{ui.heading("Match details");ui.with_layout(Layout::right_to_left(Align::Center),|ui|{if ui.button("Close").clicked(){self.dialog=None;}});});
+self.poster(ui,&g,w,265.,true);
+glass::glass().show(ui,|ui|{
+ ui.set_width(w-26.);
+ ui.horizontal_wrapped(|ui|{
+ if g.state==0 {
+ let minutes=(g.start-Local::now()).num_minutes();
+ if minutes>0{ui.strong(if minutes>=1440{format!("Starts in {}d {}h",minutes/1440,minutes%1440/60)}else{format!("Starts in {}h {}m",minutes/60,minutes%60)});}
+ }else{ui.strong(if g.state==1{"Live now"}else{"Final"});}
+ if !g.venue.is_empty(){ui.colored_label(M,&g.venue);}
+ });
+});
                         ui.horizontal_wrapped(|ui| {
-                            if ui.button("Close").clicked() {
-                                self.dialog = None
-                            }
+
                             if ui.selectable_label(self.show_stats,"Game stats").clicked(){
                                 self.show_stats=!self.show_stats;
                                 if self.show_stats{
@@ -1234,9 +1233,7 @@ impl eframe::App for App {
                                 });
                             }
                         }
-                        if !g.venue.is_empty() {
-                            ui.colored_label(FAINT, &g.venue);
-                        }
+
                         if menu {
                             self.channel_list(ui, Some(&g))
                         }
