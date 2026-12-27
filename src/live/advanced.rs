@@ -121,7 +121,8 @@ impl App {
     }
     pub(super) fn shortcuts(&mut self, ctx: &Context) {
         if self.playing.is_empty()
-            || self.dialog.is_some()
+            || self.show_channels
+            || self.show_table
             || self.profile.is_some()
             || self.live.tools.picker
             || ctx.wants_keyboard_input()

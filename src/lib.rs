@@ -4,16 +4,20 @@ const LIVE: i32 = 1;
 const FINAL: i32 = 2;
 const HOUR: i64 = 3_600_000;
 
-// 0 = details, 1 = choose channel, 2 = preview, 3 = expand preview.
+pub fn is_live(state: i32) -> bool {
+    state == LIVE
+}
+
+// 0 = no action, 1 = choose channel, 2 = preview, 3 = expand preview.
 #[no_mangle]
 pub extern "C" fn match_action(
     state: i32,
-    day: i32,
-    today: i32,
+    _day: i32,
+    _today: i32,
     matched: i32,
     playing: i32,
 ) -> i32 {
-    if state != LIVE && !(state == PRE && day == today) {
+    if !is_live(state) {
         return 0;
     }
     if playing != 0 {
@@ -43,7 +47,7 @@ mod tests {
     #[test]
     fn day_boundary() {
         assert_eq!(match_action(PRE, 20270101, 20261231, 1, 1), 0);
-        assert_eq!(match_action(PRE, 20261231, 20261231, 1, 0), 2);
+        assert_eq!(match_action(PRE, 20261231, 20261231, 1, 0), 0);
         assert_eq!(match_action(LIVE, 20261231, 20270101, 1, 1), 3);
         assert_eq!(match_action(LIVE, 20261231, 20270101, 0, 0), 1);
         assert_eq!(match_action(FINAL, 20261231, 20261231, 1, 0), 0);

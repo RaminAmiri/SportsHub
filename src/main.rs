@@ -2,7 +2,8 @@
 mod provider;
 use provider::Source;
 mod data;
-mod matchday;
+mod settings;
+use settings::Section;
 mod player;
 mod selection;
 mod sports;
@@ -195,7 +196,8 @@ struct App {
     reveal: bool,
     search: String,
     hide: bool,
-    dialog: Option<(Game, bool)>,
+    section: Section,
+    window_size: Option<[f32; 2]>,
     player: Option<player::Player>,
     live: Live,
     account: String,
@@ -299,7 +301,8 @@ impl App {
             reveal: false,
             search: String::new(),
             hide: p["hide"].as_bool().unwrap_or(false),
-            dialog: None,
+            section: Section::General,
+            window_size: None,
             player: None,
             live: Live::default(),
             account: String::new(),
@@ -400,8 +403,13 @@ impl App {
             app.date = d;
         }
         #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--iptv-test") {
+            app.page = Page::Settings;
+            app.section = Section::Iptv;
+        }
+        #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--league-test") {
-            app.selection.tab = true;
+            app.section = Section::Sports;
             #[cfg(debug_assertions)]
             if std::env::args().any(|a| a == "--europe-test") {
                 app.selection.region = "Europe".into();
@@ -659,7 +667,7 @@ impl App {
                 Msg::Cached(src, channels) => {
                     if src == self.source && self.channels.is_empty() {
                         self.channels = channels;
-                        self.update_watch();
+
                         self.guide_status = "Saved guide · refreshing".into();
                     }
                 }
@@ -724,7 +732,6 @@ impl App {
                             }
                         }
                         self.channels = c;
-                        self.update_watch();
                     }
                     self.feedback = s;
                 }
@@ -836,12 +843,6 @@ impl App {
             .collect();
         hits.sort_by_key(|x| -x.0);
         hits.into_iter().map(|x| x.1).collect()
-    }
-    fn open(&mut self, g: &Game) {
-        self.dialog = Some((
-            g.clone(),
-            g.action(true) == 2 && !self.matches(g).is_empty(),
-        ));
     }
     fn poster(&mut self, ui: &mut Ui, g: &Game, w: f32) {
         let (r, hit) = ui.allocate_exact_size(vec2(w, 136.), Sense::click());
@@ -969,23 +970,20 @@ impl App {
                 muted,
             );
         }
-        {
-            let held = hit.is_pointer_button_down_on()
-                && ui.input(|i| {
-                    i.pointer
-                        .press_start_time()
-                        .is_some_and(|s| i.time - s > 0.55)
-                        && !i.pointer.is_decidedly_dragging()
-                });
-            if hit.is_pointer_button_down_on() {
-                ui.ctx().request_repaint();
+        if sportshub::is_live(g.state) && hit.clicked() {
+            let hits = self.matches(g);
+            if let Some(&i) = hits.first() {
+                self.play(i, &hits)
+            } else if self.source.configured() {
+                self.search.clear();
+                self.show_channels = true;
+            } else {
+                self.section = Section::Iptv;
+                self.page = Page::Settings;
             }
-            if held || hit.secondary_clicked() || hit.clicked() {
-                self.open(g)
-            }
-            hit.on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(g.title());
         }
+        hit.on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(g.title());
     }
     fn filters(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
@@ -1043,7 +1041,7 @@ impl App {
             ui.label("No sports selected.");
             if ui.button("Choose sports and leagues").clicked() {
                 self.page = Page::Settings;
-                self.selection.tab = true;
+                self.section = Section::Sports;
             }
             return;
         }
@@ -1219,38 +1217,8 @@ impl App {
                 }
             });
     }
-    fn general_settings(&mut self, ui: &mut Ui) {
-        ScrollArea::vertical().show(ui,|ui|{
-            ui.horizontal_wrapped(|ui|{
-                if ui.add_enabled(!self.busy && !self.loading,Button::new("Refresh")).on_hover_text("Reload matches, channels and guide").clicked(){
-                    self.selection.dirty=false;
-                    self.refresh();
-                    self.sources();
-                }
-                if self.busy || self.loading {ui.spinner();}
-                ui.weak(&self.status);
-            });
-            ui.collapsing("Standings",|ui|{
-                for (l,(name,_)) in LEAGUES.iter().enumerate(){
-                    if self.selection.enabled.contains(&l) && !individual(l) && ui.button(*name).clicked(){
-                        self.league=l;
-                        self.show_table=true;
-                        self.load_table();
-                    }
-                }
-            });
-            if ui.checkbox(&mut self.hide,"Hide scores").changed(){self.save_config()}
- ui.collapsing("Appearance",|ui|self.themes(ui));
-            ui.add_space(8.);
-            ui.horizontal_wrapped(|ui|{
-                ui.strong("IPTV connection");
-                ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
-                    ui.hyperlink_to("© 2026 @Ramiirio","https://x.com/Ramiirio");
-                });
-            });
-
-            ui.add_space(6.);
-            glass::glass().fill(self.paper().gamma_multiply(0.87)).inner_margin(if ui.available_width()<500.{12}else{22}).show(ui,|ui|{
+    fn iptv_settings(&mut self, ui: &mut Ui) {
+        glass::glass().fill(self.paper().gamma_multiply(0.87)).inner_margin(if ui.available_width()<500.{12}else{22}).show(ui,|ui|{
                 ui.set_width(ui.available_width().min(850.));
                 ui.add_enabled_ui(!self.loading,|ui|{
                     ui.horizontal_wrapped(|ui|{
@@ -1292,20 +1260,22 @@ impl App {
                 if self.loading{ui.spinner();}
                 if !self.feedback.is_empty(){ui.colored_label(self.accent(),&self.feedback);}
             });
-            if self.source.configured(){
-                ui.small(&self.guide_status);ui.label(&self.account);if ui.button("Reconnect").clicked(){self.sources()}
- ui.label(format!("Active source   ·   {}   ·   {} channels",if self.source.xtream{"Xtream Codes"}else{"M3U playlist"},self.channels.len()));
+        if self.source.configured() {
+            ui.small(&self.guide_status);
+            ui.label(&self.account);
+            if ui.button("Reconnect").clicked() {
+                self.sources()
             }
-            ui.separator();
-            ui.small(format!("SportsHub  v{}",env!("CARGO_PKG_VERSION")));
-            ui.horizontal_wrapped(|ui|{
-            if ui.button("Check for updates").clicked(){self.upgrade="Checking releases…".into();let tx=self.tx.clone();thread::spawn(move||{let _=tx.send(Msg::Upgrade(storage::check_release()));});}
-            ui.hyperlink_to("Releases","https://github.com/RaminAmiri/SportsHub/releases");
-            if ui.button("Clear sports cache").clicked(){let tx=self.tx.clone();self.logos.clear();thread::spawn(move||{let _=tx.send(Msg::CacheSize(storage::trim(&dir(),0)));});}
-            ui.small(format!("Last cache scan   {:.1} MB",self.cache_size as f64/1048576.));
-            });
-            ui.label(&self.upgrade);
-        });
+            ui.label(format!(
+                "Active source   ·   {}   ·   {} channels",
+                if self.source.xtream {
+                    "Xtream Codes"
+                } else {
+                    "M3U playlist"
+                },
+                self.channels.len()
+            ));
+        }
     }
 }
 
@@ -1382,6 +1352,14 @@ impl eframe::App for App {
             self.live.hud = None;
         }
         let logical = ctx.screen_rect().size() * ctx.zoom_factor();
+        if ctx.input(|i| {
+            let v = i.viewport();
+            v.maximized != Some(true) && v.minimized != Some(true) && v.fullscreen != Some(true)
+        }) && logical.x >= 319.5
+            && logical.y >= 259.5
+        {
+            self.window_size = Some([logical.x.round(), logical.y.round()]);
+        }
         let zoom = (logical.x / 400.).min(logical.y / 420.).clamp(0.73, 1.);
         if (ctx.zoom_factor() - zoom).abs() > 0.015 {
             ctx.set_zoom_factor(zoom);
@@ -1402,21 +1380,9 @@ impl eframe::App for App {
             self.page = Page::Watch
         }
         #[cfg(debug_assertions)]
-        if std::env::args().any(|a| a == "--mini-test") && self.dialog.is_none() {
-            if let Some(g) = self.games.iter().find(|g| g.state == 1).cloned() {
-                self.open(&g)
-            }
-        }
-        #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--team-test") && self.profile.is_none() {
             if let Some(g) = self.games.iter().find(|g| g.l == 0).cloned() {
                 self.team_profile(g.l, g.a);
-            }
-        }
-        #[cfg(debug_assertions)]
-        if std::env::args().any(|a| a == "--details-test") && self.dialog.is_none() {
-            if let Some(g) = self.games.iter().find(|g| g.state == 0).cloned() {
-                self.open(&g)
             }
         }
         #[cfg(debug_assertions)]
@@ -1437,9 +1403,6 @@ impl eframe::App for App {
                     }
                 }
             }
-        }
-        if self.profile.is_none() && ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.dialog = None
         }
         let cinema = !self.playing.is_empty() && !self.live.collapsed;
         if cinema {
@@ -1564,18 +1527,23 @@ impl eframe::App for App {
             self.profile_window(ctx);
             return;
         }
-        if let Some((mut g, watch)) = self.dialog.clone() {
-            if let Some(latest) = self.games.iter().find(|v| v.id == g.id && v.l == g.l) {
-                g = latest.clone();
-            }
-            let modal = Modal::new(Id::new("fixture"))
-                .frame(Frame::NONE)
-                .show(ctx, |ui| self.matchday(ui, &g, watch));
-            if modal.should_close() {
-                self.dialog = None
+    }
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        if !self.diagnostics {
+            if let Some(size) = self.window_size {
+                let _ = storage::atomic(
+                    &dir().join("window.json"),
+                    json!(size).to_string().as_bytes(),
+                );
             }
         }
     }
+}
+fn restored_size(value: Value) -> [f32; 2] {
+    serde_json::from_value::<[f32; 2]>(value)
+        .ok()
+        .filter(|[w, h]| (320.0..=32768.).contains(w) && (260.0..=32768.).contains(h))
+        .unwrap_or([1250., 790.])
 }
 fn main() -> eframe::Result {
     #[cfg(debug_assertions)]
@@ -1637,7 +1605,7 @@ fn main() -> eframe::Result {
                     } else if cfg!(debug_assertions) && std::env::args().any(|a| a == "--small") {
                         [380., 610.]
                     } else {
-                        [1250., 790.]
+                        restored_size(read_json(dir().join("window.json")))
                     },
                 )
                 .with_icon(style::shared_icon())
@@ -1653,6 +1621,18 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod logo_tests {
     use super::*;
+    #[test]
+    fn remembers_valid_window_sizes() {
+        assert_eq!(restored_size(json!([827., 524.])), [827., 524.]);
+        for invalid in [
+            Value::Null,
+            json!([0, 0]),
+            json!([220, 350]),
+            json!("invalid"),
+        ] {
+            assert_eq!(restored_size(invalid), [1250., 790.]);
+        }
+    }
     #[test]
     fn correct_pixel_size() {
         assert_eq!(physical_size(46., 1.5), 69);

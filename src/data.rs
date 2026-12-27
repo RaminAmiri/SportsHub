@@ -38,7 +38,6 @@ pub struct Team {
 
     pub logo: String,
     pub score: String,
-    pub record: String,
 }
 pub fn best_logo(t: &V) -> Option<&str> {
     let valid = |u: &&str| {
@@ -69,7 +68,6 @@ pub fn team(c: &V) -> Team {
             .or(c["score"]["displayValue"].as_str())
             .unwrap_or("")
             .into(),
-        record: text(&c["records"][0]["summary"]),
     }
 }
 #[derive(Clone, Debug)]
@@ -81,7 +79,6 @@ pub struct Game {
     pub start: DateTime<Local>,
     pub state: i32,
     pub status: String,
-    pub venue: String,
     pub networks: Vec<String>,
 }
 impl Game {
@@ -99,16 +96,6 @@ impl Game {
         } else {
             format!("{} – {}", self.a.score, self.b.score)
         }
-    }
-    pub fn action(&self, matched: bool) -> i32 {
-        let d = |day: NaiveDate| day.format("%Y%m%d").to_string().parse().unwrap();
-        sportshub::match_action(
-            self.state,
-            d(self.day()),
-            d(Local::now().date_naive()),
-            matched as i32,
-            0,
-        )
     }
 }
 pub fn individual(l: usize) -> bool {
@@ -129,21 +116,11 @@ fn athlete(c: &V, tennis: bool) -> Option<Team> {
     } else {
         String::new()
     };
-    let record = if tennis {
-        list(&c["linescores"])
-            .filter_map(|s| s["value"].as_f64())
-            .map(|x| x.to_string())
-            .collect::<Vec<_>>()
-            .join("   ")
-    } else {
-        text(&c["records"][0]["summary"])
-    };
     Some(Team {
         id,
         code: name.split_whitespace().last()?.chars().take(11).collect(),
         name,
         score,
-        record,
         logo: text(&a["flag"]["href"]),
     })
 }
@@ -196,7 +173,6 @@ fn contests(v: &V, l: usize) -> Vec<Game> {
                 start: start.with_timezone(&Local),
                 state,
                 status: label,
-                venue: text(&e["name"]),
                 networks: list(&c["broadcasts"])
                     .flat_map(|x| list(&x["names"]))
                     .map(text)
@@ -248,7 +224,6 @@ pub fn parse_game(e: &V, l: usize) -> Option<Game> {
             _ => 0,
         },
         status: text(&status["shortDetail"]),
-        venue: text(&c["venue"]["fullName"]),
         networks: list(&c["broadcasts"])
             .flat_map(|x| list(&x["names"]))
             .map(text)
@@ -553,7 +528,7 @@ mod sports_tests {
         let games = parse(&v, 17);
         assert_eq!(games.len(), 1);
         assert_eq!(games[0].a.score, "1");
-        assert_eq!(games[0].b.record, "4");
+        assert_eq!(games[0].b.score, "0");
     }
 }
 
@@ -564,17 +539,15 @@ fn chooses_sharp_dark_logo() {
     assert!(best_logo(&serde_json::json!({"logo":"https://test/headshots/athlete.png"})).is_none());
 }
 #[test]
-fn poster_accepts_missing_venue() {
+fn poster_shows_local_time_before_start() {
     let v = serde_json::json!({"events":[{"id":"7","date":"2026-12-27T19:00Z","competitions":[{"competitors":[{},{}]}]}]});
     let g = parse(&v, 1).remove(0);
-    assert!(g.venue.is_empty());
     assert_eq!(g.score(false), g.start.format("%H:%M").to_string());
 }
 #[test]
-fn poster_hides_live_score_but_keeps_venue() {
+fn poster_hides_live_score() {
     let v = serde_json::json!({"events":[{"id":"8","date":"2026-12-27T19:00Z","competitions":[{"venue":{"fullName":"Old Trafford"},"competitors":[{"score":"2"},{"score":"0"}]}]}]});
     let mut g = parse(&v, 1).remove(0);
     g.state = 1;
-    assert_eq!(g.venue, "Old Trafford");
     assert_eq!(g.score(true), "LIVE");
 }

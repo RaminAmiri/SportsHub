@@ -12,7 +12,7 @@ const SPORTS: &[(&str, usize)] = &[
 
 pub struct Selection {
     pub enabled: HashSet<usize>,
-    pub tab: bool,
+
     pub dirty: bool,
     query: String,
     selected_only: bool,
@@ -70,7 +70,7 @@ impl Selection {
             .unwrap_or_else(defaults);
         Self {
             enabled,
-            tab: false,
+
             dirty: false,
             query: String::new(),
             selected_only: false,
@@ -272,27 +272,7 @@ impl Selection {
     }
 }
 impl App {
-    pub fn settings(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            if ui
-                .selectable_label(!self.selection.tab, "General")
-                .clicked()
-            {
-                self.selection.tab = false
-            }
-            if ui
-                .selectable_label(self.selection.tab, "Sports & Leagues")
-                .clicked()
-            {
-                self.selection.tab = true;
-                self.reveal = false;
-            }
-        });
-        ui.separator();
-        if !self.selection.tab {
-            self.general_settings(ui);
-            return;
-        }
+    pub fn sport_settings(&mut self, ui: &mut Ui) {
         let old = self.selection.enabled.clone();
         ScrollArea::vertical()
             .id_salt((

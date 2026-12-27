@@ -79,7 +79,7 @@ impl App {
                 "yes"
             },
         ]);
-        self.dialog = None;
+
         self.live.texture = None;
         self.live.hud = None;
         self.live.progress = None;

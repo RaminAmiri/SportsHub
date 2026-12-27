@@ -111,7 +111,7 @@ impl App {
             .rect_filled(ctx.screen_rect(), 0, self.base());
     }
     pub fn themes(&mut self, ui: &mut Ui) {
-        ui.heading("Appearance");
+        ui.strong("Colour theme");
         ui.add_space(3.);
         let width = ((ui.available_width() - 36.) / 5.).clamp(123., 202.);
         ui.horizontal_wrapped(|ui| {

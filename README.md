@@ -4,6 +4,12 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.19.0
+
+Only live match posters respond to clicks. They open the best matching stream, the channel browser if there is no match, or IPTV setup if no source is configured. All posters retain their hover labels. Closing the app saves the last regular window size in profile/window.json.
+
+Settings has six sections. General covers scores, refresh and cache. Sports & leagues manages competitions. Standings opens league tables. IPTV & guide handles sources. Appearance controls themes and window size. About contains the version and updates.
+
 ## Version 0.18.0
 
 Click a fixture to see its match poster. The competition watermark and venue appear when available. Watch opens the best matching stream for live games and games later today. Standings is now under Settings → General. Restored windows use a smaller corner radius.
