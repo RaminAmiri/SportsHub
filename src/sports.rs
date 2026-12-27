@@ -375,6 +375,28 @@ impl App {
         }
     }
     pub(super) fn sports_tabs(&mut self, ui: &mut Ui, g: &Game) {
+        if individual(g.l) {
+            ui.strong(&g.venue);
+            if !self.hide {
+                ui.label(&g.status);
+            }
+            for t in [&g.a, &g.b] {
+                ui.horizontal_wrapped(|ui| {
+                    let k = key(g.l, t);
+                    if ui
+                        .selectable_label(self.fav.contains(&k), &t.name)
+                        .on_hover_text("Follow or unfollow")
+                        .clicked()
+                    {
+                        self.follow(k)
+                    }
+                    if !self.hide && !t.record.is_empty() {
+                        ui.label(&t.record);
+                    }
+                });
+            }
+            return;
+        }
         let mut fetch = false;
         ui.horizontal_wrapped(|ui| {
             for (tab, title) in [

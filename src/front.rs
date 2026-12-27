@@ -70,6 +70,20 @@ fn download(url: &str) -> Option<(Arc<[u8]>, f32)> {
     Some((bytes.into(), w as f32 / h as f32))
 }
 fn load_photo(g: &Game) -> Photo {
+    if individual(g.l) {
+        let mut p = Photo::default();
+        if LEAGUES[g.l].1.starts_with("mma") {
+            for (i, t) in [&g.a, &g.b].iter().enumerate() {
+                if t.id.parse::<u64>().is_ok() {
+                    p.faces[i] = format!(
+                        "https://a.espncdn.com/i/headshots/mma/players/full/{}.png",
+                        t.id
+                    )
+                }
+            }
+        }
+        return p;
+    }
     let path = cache(&format!("art-v2:{}:{}:{}", LEAGUES[g.l].1, g.id, g.state));
     let ttl = if g.state == 1 { 900 } else { 43200 };
     let record = read_json(path.clone());
@@ -89,19 +103,41 @@ fn load_photo(g: &Game) -> Photo {
         photo
     };
     if fresh(&path, ttl) {
-        return restore();
+        let restored = restore();
+        if restored.pic.is_some() || !record["url"].is_string() {
+            return restored;
+        }
     }
     let base = format!(
         "https://site.api.espn.com/apis/site/v2/sports/{}",
         LEAGUES[g.l].1
     );
-    let summary = if g.id.contains(':') {
-        None
-    } else {
-        data::json(&format!("{base}/summary?event={}", g.id))
-    };
+    let summary = data::json(&format!("{base}/summary?event={}", g.id));
     let v = summary.as_ref().unwrap_or(&Value::Null);
-    let faces = [face(v, &g.a), face(v, &g.b)];
+    let mut faces = [face(v, &g.a), face(v, &g.b)];
+    if LEAGUES[g.l].1.starts_with("soccer/") {
+        for (i, t) in [&g.a, &g.b].iter().enumerate() {
+            if faces[i].is_empty() {
+                if let Some(id) = list(&v["rosters"])
+                    .filter(|s| s["team"]["id"] == t.id)
+                    .flat_map(|s| list(&s["roster"]))
+                    .find(|r| {
+                        r["starter"] == true
+                            && matches!(
+                                r["position"]["abbreviation"].as_str(),
+                                Some("F" | "CF" | "ST")
+                            )
+                    })
+                    .and_then(|r| r["athlete"]["id"].as_str())
+                    .filter(|s| s.parse::<u64>().is_ok())
+                {
+                    faces[i] =
+                        format!("https://a.espncdn.com/i/headshots/soccer/players/full/{id}.png");
+                }
+            }
+        }
+    }
+
     let mut choices: Vec<_> = list(&v["article"]["images"])
         .filter_map(|i| i["url"].as_str())
         .filter(|u| photo_url(u))

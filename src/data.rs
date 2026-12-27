@@ -18,6 +18,13 @@ pub const LEAGUES: &[(&str, &str)] = &[
     ("Eredivisie", "soccer/ned.1"),
     ("Primeira Liga", "soccer/por.1"),
     ("Süper Lig", "soccer/tur.1"),
+    ("WNBA", "basketball/wnba"),
+    ("ATP", "tennis/atp"),
+    ("WTA", "tennis/wta"),
+    ("UFC", "mma/ufc"),
+    ("Big Bash", "cricket/8044"),
+    ("IPL", "cricket/8048"),
+    ("NCAA Volleyball", "volleyball/womens-college-volleyball"),
 ];
 pub fn fetch(url: &str, max: u64) -> Option<Vec<u8>> {
     static HTTP: OnceLock<ureq::Agent> = OnceLock::new();
@@ -59,7 +66,7 @@ pub struct Team {
 }
 pub fn team(c: &V) -> Team {
     let t = &c["team"];
-    let rgb = u32::from_str_radix(&text(&t["color"]), 16)
+    let rgb = u32::from_str_radix(text(&t["color"]).trim_start_matches('#'), 16)
         .unwrap_or(0x345775)
         .to_be_bytes();
     let mut logo = text(&t["logo"]);
@@ -119,7 +126,110 @@ impl Game {
         )
     }
 }
+pub fn individual(l: usize) -> bool {
+    matches!(LEAGUES[l].1.split('/').next(), Some("tennis" | "mma"))
+}
+fn athlete(c: &V, tennis: bool) -> Option<Team> {
+    let a = &c["athlete"];
+    let id = text(&c["id"]);
+    let name = text(&a["displayName"]);
+    if id.is_empty() || name.is_empty() {
+        return None;
+    }
+    let sets = list(&c["linescores"])
+        .filter(|s| s["winner"] == true)
+        .count();
+    let score = if tennis && c["linescores"].is_array() {
+        sets.to_string()
+    } else {
+        String::new()
+    };
+    let record = if tennis {
+        list(&c["linescores"])
+            .filter_map(|s| s["value"].as_f64())
+            .map(|x| x.to_string())
+            .collect::<Vec<_>>()
+            .join("   ")
+    } else {
+        text(&c["records"][0]["summary"])
+    };
+    Some(Team {
+        id,
+        code: name.split_whitespace().last()?.chars().take(11).collect(),
+        name,
+        score,
+        record,
+        logo: text(&a["flag"]["href"]),
+        color: if c["order"] == 1 {
+            [48, 107, 155]
+        } else {
+            [145, 56, 80]
+        },
+    })
+}
+fn contests(v: &V, l: usize) -> Vec<Game> {
+    let tennis = LEAGUES[l].1.starts_with("tennis");
+    let mut out = vec![];
+    for e in list(&v["events"]) {
+        for c in list(&e["competitions"]).chain(
+            list(&e["groupings"])
+                .filter(|gr| {
+                    gr["grouping"]["slug"]
+                        .as_str()
+                        .is_some_and(|s| s.ends_with("singles"))
+                })
+                .flat_map(|gr| list(&gr["competitions"])),
+        ) {
+            let (Some(a), Some(b)) = (
+                athlete(&c["competitors"][0], tennis),
+                athlete(&c["competitors"][1], tennis),
+            ) else {
+                continue;
+            };
+            let Some(start) = c["date"].as_str().and_then(|x| {
+                DateTime::parse_from_rfc3339(x)
+                    .or_else(|_| DateTime::parse_from_str(x, "%Y-%m-%dT%H:%M%#z"))
+                    .ok()
+            }) else {
+                continue;
+            };
+            let Some(id) = c["id"].as_str() else { continue };
+            let status = &c["status"]["type"];
+            let state = match status["state"].as_str() {
+                Some("post") => 2,
+                Some("in") => 1,
+                _ => 0,
+            };
+            let mut label = text(&status["shortDetail"]);
+            if !tennis && state == 2 {
+                for i in 0..2 {
+                    if c["competitors"][i]["winner"] == true {
+                        label = format!("Winner · {}", if i == 0 { &a.code } else { &b.code })
+                    }
+                }
+            }
+            out.push(Game {
+                l,
+                id: format!("{}:{}:{id}", LEAGUES[l].1, text(&e["id"])),
+                a,
+                b,
+                start: start.with_timezone(&Local),
+                state,
+                status: label,
+                venue: text(&e["name"]),
+                networks: list(&c["broadcasts"])
+                    .flat_map(|x| list(&x["names"]))
+                    .map(text)
+                    .collect(),
+            });
+        }
+    }
+    out
+}
 pub fn parse(v: &V, l: usize) -> Vec<Game> {
+    if individual(l) {
+        return contests(v, l);
+    }
     list(&v["events"])
         .filter_map(|e| {
             let c = &e["competitions"][0];
@@ -181,6 +291,9 @@ pub fn schedule(key: &str) -> Option<(usize, String)> {
     let (l, id) = key.split_once(':')?;
     let l = l.parse::<usize>().ok()?;
     let path = LEAGUES.get(l)?.1;
+    if individual(l) {
+        return None;
+    }
     Some((
         l,
         format!(
@@ -435,4 +548,30 @@ fn compressed_xml_and_cdata() {
     }];
     assert!(guide(&encoder.finish().unwrap(), &mut channels));
     assert_eq!(channels[0].now, "Home & Away");
+}
+
+#[cfg(test)]
+mod sports_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn separate_bouts() {
+        let c = json!({"id":"9","date":"2026-12-26T18:00Z","competitors":[{"id":"10","athlete":{"displayName":"A Test"}},{"id":"11","athlete":{"displayName":"B Test"}}]});
+        let mut d = c.clone();
+        d["id"] = json!("10");
+        let v = json!({"events":[{"id":"44","competitions":[c,d]}]});
+        let games = parse(&v, 19);
+        assert_eq!(games.len(), 2);
+        assert_ne!(games[0].id, games[1].id);
+        assert_eq!(games[0].a.id, "10");
+    }
+    #[test]
+    fn singles_only() {
+        let c = json!({"id":"9","date":"2026-12-26T18:00Z","competitors":[{"id":"10","linescores":[{"winner":true,"value":6}],"athlete":{"displayName":"A Test"}},{"id":"11","linescores":[{"winner":false,"value":4}],"athlete":{"displayName":"B Test"}}]});
+        let v = json!({"events":[{"id":"12","groupings":[{"grouping":{"slug":"mens-singles"},"competitions":[c]},{"grouping":{"slug":"mens-doubles"},"competitions":[c]}]}]});
+        let games = parse(&v, 17);
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].a.score, "1");
+        assert_eq!(games[0].b.record, "4");
+    }
 }

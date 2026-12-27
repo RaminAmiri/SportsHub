@@ -309,6 +309,18 @@ impl App {
             }
             let _ = tx.send(Msg::CacheSize(storage::trim(&dir(), 128 * 1024 * 1024)));
         });
+        #[cfg(debug_assertions)]
+        if let Some((l, d)) = std::env::args().find_map(|a| {
+            let (l, d) = a.strip_prefix("--board-test=")?.split_once(',')?;
+            Some((
+                l.parse::<usize>().ok()?,
+                NaiveDate::parse_from_str(d, "%Y%m%d").ok()?,
+            ))
+        }) {
+            app.page = Page::Watch;
+            app.filter = Some(l);
+            app.date = d;
+        }
         app.request_scores(false);
         app.sources();
         app
@@ -371,7 +383,8 @@ impl App {
                 let v = read_json(cache(url));
                 if v["events"].is_array() {
                     if !force
-                        && !active.contains(url)
+                        && (!active.contains(url)
+                            || v["events"].as_array().is_some_and(Vec::is_empty))
                         && fs::metadata(cache(url))
                             .and_then(|m| m.modified())
                             .ok()
@@ -628,7 +641,10 @@ impl App {
                 Msg::Logo(url, b) => {
                     self.waiting.remove(&url);
                     if self.logos.len() >= 384 {
-                        self.logos.clear();
+                        for old in self.logos.keys().take(64).cloned().collect::<Vec<_>>() {
+                            ctx.forget_image(&format!("bytes://{}.png", old));
+                            self.logos.remove(&old);
+                        }
                     }
                     self.logos.insert(url, b.into());
                 }
@@ -863,7 +879,7 @@ impl App {
                 if detail { 16. } else { 14. },
                 Color32::WHITE,
             );
-            if detail && !self.hide {
+            if detail && !self.hide && !individual(g.l) {
                 text(x, c.y + size / 2. + 35., &t.record, 13., FAINT)
             }
         }
@@ -1081,6 +1097,9 @@ impl App {
         ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal(|ui| {
                 for (l, (name, _)) in LEAGUES.iter().enumerate() {
+                    if individual(l) {
+                        continue;
+                    }
                     if ui.selectable_label(self.league == l, *name).clicked() {
                         self.league = l;
                         self.load_table()
@@ -1472,7 +1491,14 @@ impl eframe::App for App {
                     ui.set_width(w);
                     ScrollArea::vertical()
                         .auto_shrink([false, self.tab != sports::Tab::Lineups])
-                        .min_scrolled_height((ctx.screen_rect().height() - 95.).clamp(100., 490.))
+                        .min_scrolled_height((ctx.screen_rect().height() - 95.).clamp(
+                            100.,
+                            if self.tab == sports::Tab::Lineups {
+                                660.
+                            } else {
+                                490.
+                            },
+                        ))
                         .max_height(ctx.screen_rect().height() - 75.)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {

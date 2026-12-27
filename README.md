@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.11.0
+
+Watch adds ATP and WTA singles, UFC bouts, Big Bash, IPL, NCAA women’s volleyball and WNBA when scheduled by ESPN. Athlete events show contest details rather than team rosters. Feeds and portraits can be incomplete. No paid API is required.
+
 ## Version 0.10.0
 
 Open Lineups to explore soccer formations, basketball starters and hockey position groups. Select a player for details. Placements are schematic. Full roster lists remain available.
