@@ -51,6 +51,13 @@ impl Player {
             }
             for (k, v) in [
                 ("vo", "libmpv"),
+                ("hwdec", "auto-copy"),
+                ("cache", "yes"),
+                ("demuxer-seekable-cache", "yes"),
+                ("demuxer-max-back-bytes", "96MiB"),
+                ("demuxer-max-bytes", "24MiB"),
+                ("cache-secs", "12"),
+                ("sub-auto", "no"),
                 ("network-timeout", "9"),
                 ("audio-display", "no"),
                 ("osd-level", "0"),
@@ -121,6 +128,9 @@ impl Player {
         ))
     }
     pub fn seconds(&self) -> Option<f64> {
+        self.number("time-pos")
+    }
+    pub fn number(&self, name: &str) -> Option<f64> {
         let mut out = 0.;
         unsafe {
             let get = self
@@ -129,7 +139,7 @@ impl Player {
                     b"mpv_get_property",
                 )
                 .ok()?;
-            (get(self.handle, c"time-pos".as_ptr(), 5, &mut out) >= 0).then_some(out)
+            (get(self.handle, CString::new(name).ok()?.as_ptr(), 5, &mut out) >= 0).then_some(out)
         }
     }
     pub fn flag(&self, name: &str) -> Option<bool> {
@@ -166,4 +176,59 @@ impl Drop for Player {
             (self.dispose)(self.handle)
         }
     }
+}
+
+impl Player {
+    pub fn property(&self, key: &str) -> Option<String> {
+        unsafe {
+            let read = self
+                ._dll
+                .get::<unsafe extern "C" fn(Handle, *const c_char) -> *mut c_char>(
+                    b"mpv_get_property_string",
+                )
+                .ok()?;
+            let free = self
+                ._dll
+                .get::<unsafe extern "C" fn(Handle)>(b"mpv_free")
+                .ok()?;
+            let ptr = read(self.handle, CString::new(key).ok()?.as_ptr());
+            if ptr.is_null() {
+                return None;
+            }
+            let result = std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned();
+            free(ptr.cast());
+            Some(result)
+        }
+    }
+
+    pub fn range(&self) -> Option<(f64, f64)> {
+        let state: serde_json::Value =
+            serde_json::from_str(&self.property("demuxer-cache-state")?).ok()?;
+        cache_range(&state)
+    }
+    pub fn seek(&self, target: f64) -> bool {
+        let Some((lo, hi)) = self.range() else {
+            return false;
+        };
+        let time = target.clamp(lo, (hi - 0.5).max(lo));
+        self.send(&["seek", &time.to_string(), "absolute+exact"])
+    }
+}
+fn cache_range(state: &serde_json::Value) -> Option<(f64, f64)> {
+    let r = state["seekable-ranges"].as_array()?.last()?;
+    let (a, b) = (r["start"].as_f64()?, r["end"].as_f64()?);
+    (b > a + 1.).then_some((a, b))
+}
+#[test]
+fn last_contiguous_segment_only() {
+    use serde_json::json;
+    assert_eq!(
+        cache_range(&json!({"seekable-ranges":[{"start":0,"end":42},{"start":56,"end":99}]})),
+        Some((56., 99.))
+    );
+    assert_eq!(cache_range(&json!({"seekable-ranges":[]})), None);
+    assert_eq!(
+        cache_range(&json!({"seekable-ranges":[{"start":2,"end":1}]})),
+        None
+    );
 }

@@ -227,6 +227,26 @@ impl App {
             app.page = Page::Settings;
         }
         #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--grid-test" || a == "--pip-test") {
+            app.channels = ["test.y4m", "blue.ts", "green.ts", "yellow.ts"]
+                .into_iter()
+                .map(|f| Channel {
+                    name: f.into(),
+                    url: format!("http://127.0.0.1:18347/{f}"),
+                    ..Default::default()
+                })
+                .collect();
+            app.play(0, &[]);
+            if std::env::args().any(|a| a == "--pip-test") {
+                app.demo_pip(ctx)
+            } else {
+                for i in 1..app.channels.len() {
+                    app.demo_tile(app.channels[i].clone())
+                }
+            }
+            return app;
+        }
+        #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--fallback-test") {
             app.channels = ["missing.ts", "test.y4m"]
                 .into_iter()
@@ -1202,6 +1222,7 @@ impl eframe::App for App {
             return;
         }
         self.island(ctx);
+        self.advanced(ctx);
         CentralPanel::default()
             .frame(Frame::NONE.inner_margin(18))
             .show(ctx, |ui| {
@@ -1348,6 +1369,27 @@ fn main() -> eframe::Result {
         let ok = p.send(&["loadfile", "http://127.0.0.1:18347/test.y4m", "replace"]);
         thread::sleep(Duration::from_millis(1600));
         let frame = p.frame(320, 180).unwrap();
+        let range = p.range();
+        let seek = p.seek(6.);
+        thread::sleep(Duration::from_millis(650));
+        let _ = p.frame(320, 180);
+        let forward = p.seconds();
+        let rewind = p.seek(3.);
+        thread::sleep(Duration::from_millis(650));
+        let _ = p.frame(320, 180);
+        let at = p.seconds();
+        let live = p.range().is_some_and(|(_, end)| p.seek(end));
+        thread::sleep(Duration::from_millis(600));
+        let _ = p.frame(320, 180);
+        let edge = p.seconds();
+        let audio = p.send(&["set", "aid", "2"]);
+        let after_switch = p.range();
+        let sub = p.send(&["set", "sid", "1"]);
+        thread::sleep(Duration::from_millis(400));
+        let sid = p.property("sid");
+        let selected = p.property("aid");
+        let decoder = p.property("hwdec-current");
+        let tracks = p.property("track-list/count");
         let red = frame.pixels.iter().any(|v| v.r() > 180 && v.g() < 60);
         let playing = p.flag("idle-active") == Some(false);
         p.send(&["set", "pause", "yes"]);
@@ -1355,7 +1397,7 @@ fn main() -> eframe::Result {
         p.send(&["stop"]);
         fs::write(
             "player-test.txt",
-            format!("red={red} accepted={ok} playing={playing} pause={paused}"),
+            format!("edge={edge:?} live={live} post_switch={after_switch:?} forward={forward:?} rewind={rewind} sub={sub} sid={:?} audio={audio} selected={selected:?} seek={seek} at={at:?} range={range:?} decoder={decoder:?} tracks={tracks:?} red={red} accepted={ok} playing={playing} pause={paused}",sid),
         )
         .unwrap();
         return Ok(());

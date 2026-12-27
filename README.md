@@ -4,6 +4,23 @@
 
 Open windows/SportsHub.exe with libmpv-2.dll beside it. Keep this folder writable. The app creates its own profile folder beside the executable. No Flutter or Dart installation is needed.
 
+## Version 0.5.0
+
+During playback, select **Controls** for audio and subtitle tracks, hardware decoding, timeshift and **+ Multiview**. The primary channel controls the buffer and track selectors. Add up to three extra channels. Each uses another provider connection, including while browsing or using PiP. Use Audio on a tile to switch sound, Remove to close it, or Stop to close all streams. Starting another primary channel resets the grid.
+
+PiP opens the primary stream in a resizable always-on-top window. Close it or double-click the video to return. Hardware decoding defaults to automatic with software fallback. The displayed decoder identifies the active mode. Output composition still uses the libmpv software renderer.
+
+Timeshift uses a temporary memory cache with a 96 MiB back buffer per player. Rewind depth depends on bitrate, keyframes and feed support. Switching tracks or channels can reset the buffer. Go live jumps to the latest buffered footage, which may lag the broadcast.
+
+| Shortcut | Action |
+| --- | --- |
+| Space | Play or pause the primary channel |
+| M | Toggle sound for the selected tile |
+| P | Toggle picture-in-picture |
+| F / Esc | Toggle or leave fullscreen |
+| Left / Right | Seek 10 seconds in the buffer |
+| L | Return to the buffered live edge |
+
 ## Version 0.4.0
 
 Open Match details from the spotlight or right-click a poster. Overview links to each team profile. Select a squad member for player details and hover a recent result for the score. You can also open profiles by selecting a team in Standings.

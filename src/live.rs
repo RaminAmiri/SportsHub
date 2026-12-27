@@ -1,4 +1,5 @@
 use super::*;
+mod advanced;
 
 #[derive(Default)]
 pub(super) struct Live {
@@ -10,6 +11,7 @@ pub(super) struct Live {
     pub collapsed: bool,
     pub(super) fullscreen: bool,
     exhausted: bool,
+    tools: advanced::Controls,
 }
 
 fn candidates(channels: &[Channel], i: usize, hits: &[usize]) -> Vec<Channel> {
@@ -66,6 +68,15 @@ impl App {
             return;
         };
         self.playing = c.name.clone();
+        p.send(&[
+            "set",
+            "mute",
+            if self.live.tools.audio == 0 {
+                "no"
+            } else {
+                "yes"
+            },
+        ]);
         self.dialog = None;
         self.live.texture = None;
         self.live.progress = None;
@@ -82,19 +93,26 @@ impl App {
         self.live = Live::default();
     }
     pub(super) fn monitor(&mut self, ctx: &Context) {
+        self.shortcuts(ctx);
         if self.live.fullscreen && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.live.fullscreen = false;
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
         }
-        if self.playing.is_empty() || self.live.exhausted {
+        if self.playing.is_empty() {
             return;
         }
+        self.update_tiles(ctx);
         let Some(p) = &mut self.player else { return };
-        ctx.request_repaint_after(Duration::from_millis(if self.live.collapsed {
-            100
-        } else {
-            33
-        }));
+        ctx.request_repaint_after(Duration::from_millis(
+            if self.live.collapsed && !self.live.tools.pip {
+                100
+            } else {
+                33
+            },
+        ));
+        if self.live.exhausted {
+            return;
+        }
         self.paused = p.flag("pause") == Some(true);
         let pos = p.seconds();
         if self.paused || (pos.is_some() && pos != self.live.progress) {
@@ -116,7 +134,15 @@ impl App {
         let width =
             ((ctx.screen_rect().width() * ctx.pixels_per_point()) as usize).clamp(320, 1920) / 32
                 * 32;
-        let width = if self.live.collapsed { 160 } else { width };
+        let width = if self.live.tools.pip {
+            768
+        } else if self.live.collapsed {
+            160
+        } else if !self.live.tools.extra.is_empty() {
+            width.min(960)
+        } else {
+            width
+        };
         if let Some(frame) = p.frame(width, width * 9 / 16) {
             if let Some(tex) = &mut self.live.texture {
                 tex.set(frame, TextureOptions::LINEAR)
@@ -126,6 +152,10 @@ impl App {
         }
     }
     pub(super) fn video(&mut self, ui: &mut Ui) {
+        if !self.live.tools.extra.is_empty() {
+            self.grid_video(ui);
+            return;
+        }
         let r = ui.available_rect_before_wrap();
         ui.painter().rect_filled(r, 12., Color32::BLACK);
         if let Some(t) = &self.live.texture {
@@ -176,7 +206,7 @@ impl App {
                     return;
                 }
                 let compact = self.live.collapsed;
-                let w = ui.available_width().min(if compact { 720. } else { 900. });
+                let w = ui.available_width().min(if compact { 920. } else { 1080. });
                 ui.horizontal(|ui| {
                     ui.add_space(((ui.available_width() - w) / 2.).max(0.));
                     Frame::NONE
@@ -203,6 +233,7 @@ impl App {
                                         self.live.fullscreen = false;
                                     }
                                     self.live.collapsed = !compact;
+                                    self.live.tools.pip = false;
                                 }
                                 ui.add_sized(
                                     [w * 0.23, 30.],
@@ -223,14 +254,21 @@ impl App {
                                         p.send(&["cycle", "pause"]);
                                     }
                                     if ui
-                                        .button(if p.flag("mute") == Some(true) {
-                                            "Unmute"
-                                        } else {
-                                            "Mute"
-                                        })
+                                        .button(
+                                            if self
+                                                .active_player()
+                                                .is_some_and(|p| p.flag("mute") == Some(true))
+                                            {
+                                                "Unmute"
+                                            } else {
+                                                "Mute"
+                                            },
+                                        )
                                         .clicked()
                                     {
-                                        p.send(&["cycle", "mute"]);
+                                        if let Some(sound) = self.active_player() {
+                                            sound.send(&["cycle", "mute"]);
+                                        }
                                     }
                                 }
                                 let mut choice = self.live.index;
@@ -261,6 +299,16 @@ impl App {
                                     ctx.send_viewport_cmd(ViewportCommand::Fullscreen(
                                         self.live.fullscreen,
                                     ));
+                                }
+                                if ui
+                                    .button("PiP")
+                                    .on_hover_text("Picture in picture (P)")
+                                    .clicked()
+                                {
+                                    self.toggle_pip(ctx);
+                                }
+                                if ui.button("Controls").clicked() {
+                                    self.live.tools.controls = !self.live.tools.controls;
                                 }
                                 if ui.button("Stop").clicked() {
                                     if self.live.fullscreen {
