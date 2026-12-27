@@ -259,18 +259,55 @@ pub fn guide(xml: &[u8], channels: &mut [Channel]) {
         }
     }
 }
+
+fn words(s: &str) -> String {
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+pub fn variant(name: &str) -> (String, &'static str) {
+    let mut tier = "Auto";
+    let key = words(name)
+        .split_whitespace()
+        .filter(|w| {
+            let tag = match *w {
+                "uhd" | "4k" | "2160p" => "4K",
+                "fhd" | "1080p" | "1080i" => "FHD",
+                "hd" | "720p" => "HD",
+                "sd" | "480p" => "SD",
+                _ => return true,
+            };
+            tier = tag;
+            false
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    (key, tier)
+}
+fn includes(text: &str, term: &str) -> bool {
+    let term = words(term);
+    term.len() >= 3 && format!(" {text} ").contains(&format!(" {term} "))
+}
 pub fn quality(c: &Channel, g: &Game) -> i32 {
-    let n = format!("{} {}", c.name, c.now).to_lowercase();
-    let has = |s: &str| s.len() >= 3 && n.contains(&s.to_lowercase());
-    if has(&g.a.name) && has(&g.b.name) {
-        100
-    } else if has(&g.a.name) || has(&g.b.name) {
-        50
-    } else if g.networks.iter().any(|x| has(x)) {
-        20
-    } else {
-        0
+    let program = words(&c.now);
+    let station = words(&c.name);
+    let team = |t: &Team| {
+        includes(&program, &t.name) || includes(&station, &t.name) || includes(&program, &t.code)
+    };
+    match (team(&g.a), team(&g.b)) {
+        (true, true) => 100,
+        (true, false) | (false, true) => 50,
+        _ if g.networks.iter().any(|n| includes(&station, n)) => 20,
+        _ => 0,
     }
+}
+#[test]
+fn variants_and_boundaries() {
+    assert_eq!(variant("UK: Sky 1 FHD"), ("uk sky 1".into(), "FHD"));
+    assert!(!includes("espn 12", "ESPN 1"));
+    assert!(includes("real madrid vs getafe", "Real-Madrid"));
 }
 #[cfg(test)]
 mod tests {

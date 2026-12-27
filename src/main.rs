@@ -48,6 +48,7 @@ enum Msg {
     Done(u64, usize),
     Table(usize, Value),
     Stats(String, Value),
+    Account(Source, String),
     Channels(Source, Vec<Channel>, String),
     Logo(String, Vec<u8>),
 }
@@ -59,6 +60,8 @@ enum Page {
     Teams,
     Settings,
 }
+mod live;
+use live::Live;
 struct App {
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
@@ -86,6 +89,8 @@ struct App {
     hide: bool,
     dialog: Option<(Game, bool)>,
     player: Option<player::Player>,
+    live: Live,
+    account: String,
     playing: String,
     paused: bool,
     status: String,
@@ -153,6 +158,8 @@ impl App {
             hide: p["hide"].as_bool().unwrap_or(false),
             dialog: None,
             player: None,
+            live: Live::default(),
+            account: String::new(),
             playing: String::new(),
             paused: false,
             status: String::new(),
@@ -167,6 +174,20 @@ impl App {
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--settings") {
             app.page = Page::Settings;
+        }
+        #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--fallback-test") {
+            app.channels = ["missing.ts", "test.y4m"]
+                .into_iter()
+                .zip(["Test HD", "Test SD"])
+                .map(|(file, name)| Channel {
+                    name: name.into(),
+                    url: format!("http://127.0.0.1:18347/{file}"),
+                    ..Default::default()
+                })
+                .collect();
+            app.play(0, &[]);
+            return app;
         }
         app.refresh();
         app.sources();
@@ -266,7 +287,12 @@ impl App {
         let tx = self.tx.clone();
         thread::spawn(move || {
             let (c, s) = source.load().unwrap_or_else(|e| (vec![], e.into()));
-            let _ = tx.send(Msg::Channels(source, c, s));
+            let ok = !c.is_empty();
+            let _ = tx.send(Msg::Channels(source.clone(), c, s));
+            if ok {
+                let label = source.account();
+                let _ = tx.send(Msg::Account(source, label));
+            }
         });
     }
     fn load_table(&mut self) {
@@ -301,16 +327,7 @@ impl App {
         self.refresh()
     }
     fn poll(&mut self, ctx: &Context) {
-        if !self.playing.is_empty() && self.started.elapsed().as_secs() > 1 {
-            if let Some(p) = &self.player {
-                self.paused = p.flag("pause").unwrap_or(false);
-                if p.flag("idle-active").unwrap_or(true) {
-                    self.playing.clear();
-                    self.notice = "Playback ended or the stream is unavailable".into();
-                    self.player = None;
-                }
-            }
-        }
+        self.monitor(ctx);
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Stats(id, v) => {
@@ -334,6 +351,11 @@ impl App {
                         self.table = json!({})
                     }
                 }
+                Msg::Account(source, label) => {
+                    if source == self.source {
+                        self.account = label
+                    }
+                }
                 Msg::Channels(source, c, mut s) => {
                     self.loading = false;
                     if !c.is_empty() {
@@ -350,6 +372,8 @@ impl App {
                                     " · Login could not be saved. Connected for this session only.",
                                 )
                             }
+                            self.stop_video();
+                            self.account.clear();
                             self.source = source;
                             if saved {
                                 self.save_config()
@@ -428,25 +452,6 @@ impl App {
     fn favorite(&self, g: &Game) -> bool {
         self.fav.contains(&key(g.l, &g.a)) || self.fav.contains(&key(g.l, &g.b))
     }
-    fn play(&mut self, i: usize) {
-        if self.player.is_none() {
-            self.player = player::Player::new()
-        }
-        let c = &self.channels[i];
-        if self
-            .player
-            .as_ref()
-            .is_some_and(|p| p.send(&["loadfile", &c.url, "replace"]))
-        {
-            self.started = Instant::now();
-            self.player.as_ref().unwrap().send(&["set", "pause", "no"]);
-            self.playing = c.name.clone();
-            self.paused = false;
-            self.dialog = None
-        } else {
-            self.notice = "Player could not open this stream".into()
-        }
-    }
     fn matches(&self, g: &Game) -> Vec<usize> {
         let mut hits: Vec<_> = self
             .channels
@@ -468,7 +473,7 @@ impl App {
         self.search.clear();
         let hits = self.matches(g);
         if !menu && g.action(!hits.is_empty()) == 2 {
-            self.play(hits[0]);
+            self.play(hits[0], &hits);
             return;
         }
         self.stats = Value::Null;
@@ -923,7 +928,7 @@ impl App {
                             self.pins.insert(g.id.clone(), c.name.clone());
                             self.save_config()
                         }
-                        self.play(i)
+                        self.play(i, &hits)
                     }
                 }
             });
@@ -979,7 +984,8 @@ impl App {
                 if !self.feedback.is_empty(){ui.colored_label(M,&self.feedback);}
             });
             if self.source.configured(){
-                ui.label(format!("Active source   ·   {}   ·   {} channels",if self.source.xtream{"Xtream Codes"}else{"M3U playlist"},self.channels.len()));
+                ui.label(&self.account);if ui.button("Reconnect").clicked(){self.sources()}
+ ui.label(format!("Active source   ·   {}   ·   {} channels",if self.source.xtream{"Xtream Codes"}else{"M3U playlist"},self.channels.len()));
             }
         });
     }
@@ -1015,7 +1021,13 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     if ui.button("‹").on_hover_text("Back").clicked() {
-                        if self.dialog.take().is_none() {
+                        if !self.playing.is_empty() && !self.live.collapsed {
+                            self.live.collapsed = true;
+                            if self.live.fullscreen {
+                                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+                                self.live.fullscreen = false;
+                            }
+                        } else if self.dialog.take().is_none() {
                             if let Some(p) = self.prev.pop() {
                                 self.next.push(self.page);
                                 self.page = p
@@ -1101,48 +1113,14 @@ impl eframe::App for App {
             ctx.request_repaint();
             return;
         }
-        TopBottomPanel::bottom("island")
-            .frame(Frame::NONE.fill(BG).inner_margin(12))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if !self.playing.is_empty() {
-                        if ui
-                            .button(if self.paused { "Play" } else { "Pause" })
-                            .clicked()
-                        {
-                            if let Some(p) = &self.player {
-                                p.send(&["cycle", "pause"]);
-                                self.paused = !self.paused
-                            }
-                        }
-                        for (name, prop) in [("Mute", "mute"), ("Fullscreen", "fullscreen")] {
-                            if ui.button(name).clicked() {
-                                if let Some(p) = &self.player {
-                                    p.send(&["cycle", prop]);
-                                }
-                            }
-                        }
-                        if ui.button("Stop").clicked() {
-                            if let Some(p) = &self.player {
-                                p.send(&["stop"]);
-                            }
-                            self.playing.clear()
-                        }
-                        ui.colored_label(M, &self.playing);
-                    } else if !self.notice.is_empty() {
-                        if ui.small_button("×").clicked() {
-                            self.notice.clear()
-                        }
-                        ui.label(&self.notice);
-                    } else {
-                        ui.colored_label(M, "SportsHub");
-                        ui.label("Live scores   /   Local time");
-                    }
-                });
-            });
+        self.island(ctx);
         CentralPanel::default()
             .frame(Frame::NONE.fill(BG).inner_margin(18))
             .show(ctx, |ui| {
+                if !self.playing.is_empty() && !self.live.collapsed {
+                    self.video(ui);
+                    return;
+                }
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("SportsHub").size(24.).strong().color(M));
                     ui.add_space(12.);
@@ -1273,16 +1251,18 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     #[cfg(debug_assertions)]
     if std::env::args().any(|a| a == "--player-test") {
-        let p = player::Player::new().unwrap();
+        let mut p = player::Player::new().unwrap();
         let ok = p.send(&["loadfile", "http://127.0.0.1:18347/test.y4m", "replace"]);
         thread::sleep(Duration::from_millis(1600));
+        let frame = p.frame(320, 180).unwrap();
+        let red = frame.pixels.iter().any(|v| v.r() > 180 && v.g() < 60);
         let playing = p.flag("idle-active") == Some(false);
         p.send(&["set", "pause", "yes"]);
         let paused = p.flag("pause") == Some(true);
         p.send(&["stop"]);
         fs::write(
             "player-test.txt",
-            format!("accepted={ok} playing={playing} pause={paused}"),
+            format!("red={red} accepted={ok} playing={playing} pause={paused}"),
         )
         .unwrap();
         return Ok(());

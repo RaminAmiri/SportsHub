@@ -131,6 +131,20 @@ impl Source {
         };
         Ok((channels, xml))
     }
+    pub fn account(&self) -> String {
+        if !self.xtream {
+            return "M3U · Subscription details are managed by your provider".into();
+        }
+        let Some(info) = self
+            .base()
+            .ok()
+            .and_then(|b| fetch(&self.api(&b, "player_api.php", ""), 512000))
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        else {
+            return "Account details unavailable".into();
+        };
+        account_label(&info["user_info"])
+    }
     pub fn load(&self) -> Result<(Vec<Channel>, String)> {
         let (mut c, xml) = if self.xtream {
             self.xtream_channels()?
@@ -348,4 +362,46 @@ mod tests {
         assert!(!String::from_utf8_lossy(&b).contains(&s.password));
         assert!(Source::restore(b).unwrap() == s)
     }
+}
+
+fn account_label(v: &Value) -> String {
+    let number = |key: &str| {
+        v[key]
+            .as_i64()
+            .or_else(|| v[key].as_str()?.parse::<i64>().ok())
+    };
+    let count = |key: &str| number(key).map_or_else(|| "—".into(), |n| n.to_string());
+    let expires = number("exp_date")
+        .filter(|n| *n > 0)
+        .and_then(|n| chrono::DateTime::from_timestamp(n, 0))
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%d %b %Y")
+                .to_string()
+        })
+        .unwrap_or_else(|| "unspecified".into());
+    let status = match v["status"]
+        .as_str()
+        .unwrap_or_default()
+        .to_lowercase()
+        .as_str()
+    {
+        "active" => "Active",
+        "expired" => "Expired",
+        "disabled" => "Disabled",
+        "banned" => "Banned",
+        _ => "Status unavailable",
+    };
+    format!(
+        "{status}  ·  Expires {expires}  ·  Connections {} / {}",
+        count("active_cons"),
+        count("max_connections")
+    )
+}
+#[test]
+fn account_fields() {
+    let a = account_label(
+        &json!({"status":"Active","active_cons":"1","max_connections":2,"password":"secret","exp_date":"1893456000"}),
+    );
+    assert!(a.contains("1 / 2") && !a.contains("secret") && !a.contains("unspecified"));
 }

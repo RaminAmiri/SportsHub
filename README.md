@@ -12,10 +12,12 @@ Open windows/SportsHub.exe with libmpv-2.dll beside it. Keep this folder writabl
 - New logins and playlist URLs are protected with Windows DPAPI in profile/sources.bin. Do not share your profile folder. Use HTTPS where supported. HTTP connections transmit credentials unencrypted.
 - Live TV lists channels with current guide matches. A click on a live or same-day match uses the best available channel match. Hold or right-click to choose a different source. Network names can be ambiguous.
 - A future match opens its poster. Follow a team here or star it in Standings. My Teams includes upcoming fixtures where the schedule feed provides them. Reminders work while the app is open.
-- Live video opens in its own window. Space pauses, F toggles fullscreen. Use Stop in the main app to stop the stream.
+- Video plays inside SportsHub. Browse or Back keeps a small live preview in the bottom island. Expand restores the video. Choose Fullscreen for a larger view and Esc to exit fullscreen.
+- Use the quality dropdown to switch between matching provider feeds. Labels like HD and FHD come from channel names. SportsHub retries a failed stream once, then tries other qualities and up to ten matching channels. Use Retry after the last failure.
+- Settings displays Xtream subscription status, expiration and connection counts where available. Reconnect refreshes the source and guide. M3U playlists have no standard subscription metadata.
 
 ## Source
 
 The application code in src is Rust. Build with stable Rust on Windows x64 and a working native linker. With GNU Rust, include MinGW binutils on PATH. Run cargo test --locked and cargo build --release --locked. Supply a compatible Windows x64 libmpv-2.dll and copy it next to target/release/SportsHub-Rust.exe. The release executable is renamed SportsHub.exe for the portable package.
 
-The Rust interface uses egui and eframe. The separately packaged external libmpv binary is from the existing local SportsHub Windows package. The Rust match policy was adapted from the earlier local Rust module. See Cargo.lock and LICENSE. This separate Windows implementation does not include the previous Flutter application, its complete provider catalog, recording, multiview, integrated video preview, or mobile and TV builds.
+The Rust interface uses egui and eframe. The separately packaged external libmpv binary is from the existing local SportsHub Windows package. The Rust match policy was adapted from the earlier local Rust module. See Cargo.lock and LICENSE. This separate Windows implementation does not include the previous Flutter application, its complete provider catalog, recording, multiview, or mobile and TV builds.

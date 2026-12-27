@@ -1,7 +1,14 @@
 use std::ffi::{c_char, c_void, CString};
 type Handle = *mut c_void;
 type Cmd = unsafe extern "C" fn(Handle, *const *const c_char) -> i32;
+#[repr(C)]
+struct Param(i32, *mut c_void);
+type Render = unsafe extern "C" fn(Handle, *mut Param) -> i32;
 pub struct Player {
+    renderer: Handle,
+    render: Render,
+    free: unsafe extern "C" fn(Handle),
+    pixels: Vec<u8>,
     handle: Handle,
     command: Cmd,
     dispose: unsafe extern "C" fn(Handle),
@@ -29,19 +36,24 @@ impl Player {
             let dispose = *dll
                 .get::<unsafe extern "C" fn(Handle)>(b"mpv_terminate_destroy")
                 .ok()?;
+            let setup = *dll
+                .get::<unsafe extern "C" fn(*mut Handle, Handle, *mut Param) -> i32>(
+                    b"mpv_render_context_create",
+                )
+                .ok()?;
+            let render = *dll.get::<Render>(b"mpv_render_context_render").ok()?;
+            let free = *dll
+                .get::<unsafe extern "C" fn(Handle)>(b"mpv_render_context_free")
+                .ok()?;
             let h = create();
             if h.is_null() {
                 return None;
             }
             for (k, v) in [
-                ("osc", "yes"),
-                ("vo", "gpu"),
-                ("gpu-api", "d3d11"),
-                ("gpu-sw", "yes"),
-                ("input-builtin-bindings", "yes"),
-                ("input-default-bindings", "yes"),
-                ("input-vo-keyboard", "yes"),
-                ("title", "SportsHub Live"),
+                ("vo", "libmpv"),
+                ("network-timeout", "9"),
+                ("audio-display", "no"),
+                ("osd-level", "0"),
                 ("idle", "yes"),
                 ("keep-open", "no"),
                 ("ytdl", "no"),
@@ -61,12 +73,63 @@ impl Player {
                 dispose(h);
                 return None;
             }
+            let mut renderer = std::ptr::null_mut();
+            let mut params = [
+                Param(1, c"sw".as_ptr().cast_mut().cast()),
+                Param(0, std::ptr::null_mut()),
+            ];
+            if setup(&mut renderer, h, params.as_mut_ptr()) < 0 {
+                dispose(h);
+                return None;
+            }
             Some(Self {
+                renderer,
+                render,
+                free,
+                pixels: vec![],
                 handle: h,
                 command,
                 dispose,
                 _dll: dll,
             })
+        }
+    }
+    // libmpv render.h: SW_SIZE, SW_FORMAT, SW_STRIDE, SW_POINTER.
+    // Keep the buffer and parameter values alive through the synchronous render.
+    pub fn frame(&mut self, w: usize, h: usize) -> Option<eframe::egui::ColorImage> {
+        let mut size = [w as i32, h as i32];
+        let mut stride = w * 4;
+        self.pixels.resize(stride * h, 0);
+        let mut block = 0i32;
+        let mut params = [
+            Param(17, size.as_mut_ptr().cast()),
+            Param(18, c"rgb0".as_ptr().cast_mut().cast()),
+            Param(19, (&raw mut stride).cast()),
+            Param(20, self.pixels.as_mut_ptr().cast()),
+            Param(12, (&raw mut block).cast()),
+            Param(0, std::ptr::null_mut()),
+        ];
+        if unsafe { (self.render)(self.renderer, params.as_mut_ptr()) } < 0 {
+            return None;
+        }
+        for pixel in self.pixels.chunks_exact_mut(4) {
+            pixel[3] = 255;
+        }
+        Some(eframe::egui::ColorImage::from_rgba_premultiplied(
+            [w, h],
+            &self.pixels,
+        ))
+    }
+    pub fn seconds(&self) -> Option<f64> {
+        let mut out = 0.;
+        unsafe {
+            let get = self
+                ._dll
+                .get::<unsafe extern "C" fn(Handle, *const c_char, i32, *mut f64) -> i32>(
+                    b"mpv_get_property",
+                )
+                .ok()?;
+            (get(self.handle, c"time-pos".as_ptr(), 5, &mut out) >= 0).then_some(out)
         }
     }
     pub fn flag(&self, name: &str) -> Option<bool> {
@@ -98,6 +161,9 @@ impl Player {
 }
 impl Drop for Player {
     fn drop(&mut self) {
-        unsafe { (self.dispose)(self.handle) }
+        unsafe {
+            (self.free)(self.renderer);
+            (self.dispose)(self.handle)
+        }
     }
 }
