@@ -1082,7 +1082,7 @@ impl App {
         });
         let w = (ui.available_width() - 8.).clamp(222., 280.);
         ScrollArea::horizontal()
-            .id_salt(("posters", self.date, name, league))
+            .id_salt(("posters", self.date, name, league, &self.selection.order))
             .max_height(144.)
             .auto_shrink([false, true])
             .show(ui, |ui| {
@@ -1118,7 +1118,6 @@ impl App {
             .cloned()
             .collect();
         let timestamp = Local::now().timestamp();
-        let old_count = games.len();
         for event in &self.fights {
             if !self.selection.enabled.contains(&event.game.l) || timestamp >= event.end {
                 continue;
@@ -1131,11 +1130,9 @@ impl App {
             game.state = i32::from(live);
             games.push(game);
         }
-        if games.len() != old_count {
-            games.sort_by_key(|g| g.start);
-        }
+        self.selection.order_matches(&mut games);
         ScrollArea::vertical()
-            .id_salt(("feed", date))
+            .id_salt(("feed", date, &self.selection.order))
             .auto_shrink(false)
             .show(ui, |ui| {
                 if games.is_empty() && !self.busy {
@@ -1165,11 +1162,7 @@ impl App {
                         games.iter().filter(|g| g.state == 0).collect(),
                     );
                 }
-                let mut rows = std::collections::BTreeMap::<usize, Vec<&Game>>::new();
-                for g in &games {
-                    rows.entry(g.l).or_default().push(g);
-                }
-                for (l, row) in rows {
+                for (l, row) in self.selection.league_rows(&games) {
                     self.shelf(ui, LEAGUES[l].0, Some(l), row);
                 }
                 ui.add_space(12.);

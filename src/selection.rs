@@ -103,6 +103,31 @@ fn defaults() -> HashSet<usize> {
     (0..16).chain([17, 19, 21, 22]).collect()
 }
 impl Selection {
+    fn priority(&self, league: usize) -> usize {
+        let key = sport_key(LEAGUES[league].1);
+        self.order
+            .iter()
+            .position(|&s| s == key)
+            .unwrap_or(self.order.len())
+    }
+
+    pub(super) fn order_matches(&self, games: &mut [Game]) {
+        games.sort_by_cached_key(|g| (self.priority(g.l), g.start));
+    }
+
+    pub(super) fn league_rows<'a>(
+        &self,
+        games: &'a [Game],
+    ) -> impl Iterator<Item = (usize, Vec<&'a Game>)> {
+        let mut rows = std::collections::BTreeMap::new();
+        for g in games {
+            rows.entry((self.priority(g.l), g.l))
+                .or_insert_with(Vec::new)
+                .push(g);
+        }
+        rows.into_iter().map(|((_, league), row)| (league, row))
+    }
+
     pub fn load(v: &Value) -> Self {
         let enabled = v["competitions"]
             .as_array()
@@ -634,6 +659,29 @@ mod tests {
             assert!(LEAGUES.iter().any(|l| sport_key(l.1) == key));
         }
         assert_eq!(defaults().len(), 20);
+    }
+    #[test]
+    fn home_follows_saved_sports_order() {
+        let mut selection = Selection::load(&json!({"sport_order":["soccer","mma","basketball"]}));
+        let boxing = LEAGUES.iter().position(|l| l.1 == "guide/boxing").unwrap();
+        let mut games:Vec<_>=[(0,10),(1,18),(4,16),(boxing,11),(19,12),(1,14),(2,9)].into_iter().map(|(l,h)|{
+ let event=json!({"id":"1","date":format!("2026-12-27T{h:02}:00Z"),"competitions":[{"competitors":[{},{}]}]});
+ parse_game(&event,l).unwrap()
+ }).collect();
+        selection.order_matches(&mut games);
+        assert_eq!(
+            games.iter().map(|g| g.l).collect::<Vec<_>>(),
+            [1, 4, 1, boxing, 19, 0, 2]
+        );
+        let leagues = selection
+            .league_rows(&games)
+            .map(|r| r.0)
+            .collect::<Vec<_>>();
+        assert_eq!(leagues, [1, 4, 19, boxing, 0, 2]);
+        selection.order.swap(0, 2);
+        selection.order_matches(&mut games);
+        assert_eq!(games[0].l, 0);
+        assert_eq!(selection.league_rows(&games).next().unwrap().0, 0);
     }
     #[test]
     fn drag_fighting_to_second() {
