@@ -127,7 +127,7 @@ impl App {
                         "Hide scores",
                         "Keep results hidden on match posters.",
                         |ui| {
-                            ui.checkbox(&mut hide, "");
+                            style::switch(ui, &mut hide, "", false);
                         },
                     );
                     if self.hide != hide {
@@ -178,7 +178,7 @@ impl App {
                 }
                 Section::Playback => {
                     let mut hardware = self.hardware;
-                    if ui.checkbox(&mut hardware, "Hardware decoding").changed() {
+                    if style::switch(ui, &mut hardware, "Hardware decoding", false).changed() {
                         self.hardware = hardware;
                         if let Some(p) = &self.player {
                             p.send(&["set", "hwdec", if hardware { "auto-copy" } else { "no" }]);
@@ -469,7 +469,12 @@ impl App {
                     !self.reveal,
                 );
             }
-            ui.checkbox(&mut self.reveal, "Show password and private URLs");
+            style::switch(
+                ui,
+                &mut self.reveal,
+                "Show password and private URLs",
+                false,
+            );
             divider(ui);
             let auto = draft.xtream;
             let rows = &mut self.guide_rows[usize::from(auto)];

@@ -226,3 +226,86 @@ pub fn form_spacing(ui: &mut Ui) {
     spacing.button_padding = FIELD_MARGIN;
     spacing.item_spacing = vec2(10., 8.);
 }
+
+// Symmetric travel lets a switch reverse smoothly even mid-animation.
+fn spring(t: f32) -> f32 {
+    t - 0.24 * (std::f32::consts::TAU * t).sin()
+}
+pub fn switch(ui: &mut Ui, value: &mut bool, label: &str, wide: bool) -> Response {
+    let font = TextStyle::Body.resolve(ui.style());
+    let max = ui.available_width().max(38.);
+    let text = ui.painter().layout(
+        label.to_owned(),
+        font,
+        ui.visuals().text_color(),
+        (max - 54.).max(1.),
+    );
+    let width = if wide {
+        max
+    } else if label.is_empty() {
+        38.
+    } else {
+        (text.size().x + 50.).min(max)
+    };
+    let height = ui.spacing().interact_size.y.max(text.size().y + 8.);
+    let (r, mut hit) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    if hit.clicked() {
+        *value = !*value;
+        hit.mark_changed();
+    }
+    hit.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *value, label));
+    let hit = hit.on_hover_cursor(CursorIcon::PointingHand);
+    let t = ui.ctx().animate_bool_with_time(hit.id, *value, 0.22);
+    if ui.is_rect_visible(r) {
+        let p = ui.painter();
+        let accent = ui.visuals().hyperlink_color;
+        if hit.hovered() && wide {
+            p.rect_filled(r, 6, Color32::from_white_alpha(9));
+        }
+        let center = if wide {
+            r.right_center() - vec2(22., 0.)
+        } else {
+            r.left_center() + vec2(19., 0.)
+        };
+        let track = Rect::from_center_size(center, vec2(38., 22.));
+        p.rect_filled(
+            track,
+            11,
+            mix(
+                if hit.hovered() {
+                    rgb(0x68707c)
+                } else {
+                    rgb(0x494e58)
+                },
+                accent,
+                t,
+            ),
+        );
+        if hit.has_focus() {
+            p.rect_stroke(
+                track.expand(2.),
+                13,
+                Stroke::new(1_f32, accent),
+                StrokeKind::Outside,
+            );
+        }
+        let thumb = center + vec2(16. * (spring(t) - 0.5), 0.);
+        p.circle_filled(thumb + vec2(0., 1.), 8.5, Color32::from_black_alpha(40));
+        p.circle_filled(thumb, 8., mix(Color32::WHITE, rgb(0x15171b), t));
+        p.galley(
+            pos2(
+                r.left() + if wide { 6. } else { 48. },
+                r.center().y - text.size().y / 2.,
+            ),
+            text,
+            Color32::WHITE,
+        );
+    }
+    hit
+}
+#[test]
+fn switch_travel() {
+    assert_eq!(spring(0.), 0.);
+    assert!((spring(1.) - 1.).abs() < 0.001);
+    assert!(spring(0.12) < 0. && spring(0.88) > 1.);
+}

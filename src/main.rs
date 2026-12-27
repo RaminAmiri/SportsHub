@@ -443,11 +443,13 @@ impl App {
         if std::env::args().any(|a| a == "--league-test") {
             app.section = Section::Sports;
             if std::env::args().any(|a| a == "--fighting-test") {
-                app.selection.sport = Some("mma");
+                app.selection.expanded.insert("mma".into());
             }
             #[cfg(debug_assertions)]
             if std::env::args().any(|a| a == "--europe-test") {
-                app.selection.region = "Europe".into();
+                app.selection
+                    .expanded
+                    .extend(["soccer", "Europe", "Europe/England", "basketball"].map(String::from));
             }
             app.page = Page::Settings;
         }
