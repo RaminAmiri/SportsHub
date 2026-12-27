@@ -79,6 +79,7 @@ fn cache(url: &str) -> PathBuf {
     dir().join(format!("{:x}.cache", h.finish()))
 }
 enum Msg {
+    Photo(String, Option<(std::sync::Arc<[u8]>, &'static str)>),
     Cached(Source, Vec<Channel>),
     Upgrade(String),
     CacheSize(u64),
@@ -94,11 +95,14 @@ enum Msg {
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Home,
+    Watch,
+    Account,
     Table,
     Guide,
     Teams,
     Settings,
 }
+mod front;
 mod glass;
 mod live;
 use live::Live;
@@ -152,12 +156,24 @@ struct App {
     upgrade: String,
     cache_size: u64,
     generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    reminders: HashMap<String, (i64, String)>,
-    notice: String,
+    front: front::Front,
 }
 impl App {
     fn new(cc: &eframe::CreationContext) -> Self {
         let ctx = &cc.egui_ctx;
+        let mut fonts = FontDefinitions::default();
+        let display = FontFamily::Name("Display".into());
+        let mut family = fonts.families[&FontFamily::Proportional].clone();
+        if let Some(bytes) = std::env::var_os("WINDIR")
+            .and_then(|root| fs::read(PathBuf::from(root).join("Fonts/impact.ttf")).ok())
+        {
+            fonts
+                .font_data
+                .insert("impact".into(), FontData::from_owned(bytes).into());
+            family.insert(0, "impact".into());
+        }
+        fonts.families.insert(display, family);
+        ctx.set_fonts(fonts);
         egui_extras::install_image_loaders(ctx);
         ctx.style_mut(|s| {
             s.spacing.button_padding = vec2(13., 8.);
@@ -227,8 +243,7 @@ impl App {
             upgrade: String::new(),
             cache_size: 0,
             generation: Default::default(),
-            reminders: serde_json::from_value(p["reminders"].clone()).unwrap_or_default(),
-            notice: String::new(),
+            front: Default::default(),
         };
         #[cfg(debug_assertions)]
         if let Some(theme) =
@@ -298,7 +313,7 @@ impl App {
         app
     }
     fn save_config(&mut self) {
-        let mut v = json!({"theme":self.theme,"hide":self.hide,"teams":self.fav,"pins":self.pins,"reminders":self.reminders});
+        let mut v = json!({"theme":self.theme,"hide":self.hide,"teams":self.fav,"pins":self.pins});
         if !dir().join("sources.bin").exists() && self.source.configured() {
             let old = read_json(dir().join("preferences.json"));
             if old["playlist"].is_string() {
@@ -307,7 +322,7 @@ impl App {
             }
         }
         if storage::save(&dir(), &v).is_err() {
-            self.notice = "Unable to write portable profile".into()
+            self.feedback = "Unable to write portable profile".into()
         }
     }
     fn refresh(&mut self) {
@@ -322,8 +337,12 @@ impl App {
         let mut active = HashSet::new();
         for d in 0..3 {
             for l in 0..LEAGUES.len() {
-                if self.filter.is_none_or(|f| f == l) {
-                    let date = self.date + Days::days(d);
+                if self.page == Page::Home || self.filter.is_none_or(|f| f == l) {
+                    let date = (if self.page == Page::Home {
+                        today()
+                    } else {
+                        self.date
+                    }) + Days::days(d);
                     let url = board(l, date);
                     if date == today() {
                         active.insert(url.clone());
@@ -472,6 +491,9 @@ impl App {
             self.next.clear();
             self.search.clear();
         }
+        if page == Page::Home || page == Page::Watch {
+            self.request_scores(false);
+        }
         if page == Page::Table {
             self.load_table()
         }
@@ -487,6 +509,7 @@ impl App {
         self.monitor(ctx);
         while let Ok(m) = self.rx.try_recv() {
             match m {
+                Msg::Photo(id, photo) => self.accept_photo(id, photo, ctx),
                 Msg::Profile(id, info, games) => {
                     if let Some(p) = self
                         .profile
@@ -599,8 +622,7 @@ impl App {
                         }
                         self.channels = c;
                     }
-                    self.feedback = s.clone();
-                    self.notice = s;
+                    self.feedback = s;
                 }
                 Msg::Logo(url, b) => {
                     self.waiting.remove(&url);
@@ -622,24 +644,6 @@ impl App {
         if self.last.elapsed().as_secs() > 90 && !self.busy {
             self.logos.retain(|_, b| !b.is_empty());
             self.request_scores(false)
-        }
-        let now = Local::now().timestamp();
-        let count = self.reminders.len();
-        self.reminders.retain(|_, (ts, name)| {
-            if *ts <= now {
-                if now - *ts < 600 {
-                    self.notice = format!("Starting soon · {name}");
-                    ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(
-                        UserAttentionType::Informational,
-                    ));
-                }
-                false
-            } else {
-                true
-            }
-        });
-        if count != self.reminders.len() {
-            self.save_config()
         }
         ctx.request_repaint_after(Duration::from_millis(
             if self.busy || self.loading || !self.waiting.is_empty() {
@@ -906,6 +910,9 @@ impl App {
     }
     fn filters(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
+            if self.page == Page::Watch && ui.button("Live TV").clicked() {
+                self.go(Page::Guide)
+            }
             ComboBox::from_id_salt("league-select")
                 .selected_text(self.filter.map(|l| LEAGUES[l].0).unwrap_or("All leagues"))
                 .width(132.)
@@ -1273,6 +1280,16 @@ impl eframe::App for App {
         style::resize(ctx);
         self.poll(ctx);
         #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--watch-test") {
+            self.page = Page::Watch
+        }
+        #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--mini-test") && self.dialog.is_none() {
+            if let Some(g) = self.games.iter().find(|g| g.state == 1).cloned() {
+                self.dialog = Some((g, false))
+            }
+        }
+        #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--team-test") && self.profile.is_none() {
             if let Some(g) = self.games.iter().find(|g| g.l == 0).cloned() {
                 self.team_profile(g.l, g.a);
@@ -1326,81 +1343,14 @@ impl eframe::App for App {
                 Color32::BLACK,
             );
         } else {
-            self.canvas(ctx);
+            if self.page == Page::Home {
+                front::surface(ctx);
+            } else {
+                self.canvas(ctx);
+            }
         }
-        if !cinema || !self.live.fullscreen {
-            TopBottomPanel::top("chrome")
-                .frame(Frame::NONE.inner_margin(9))
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        if ui.button("‹").on_hover_text("Back").clicked() {
-                            if !self.playing.is_empty() && !self.live.collapsed {
-                                self.live.collapsed = true;
-                                if self.live.fullscreen {
-                                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
-                                    self.live.fullscreen = false;
-                                }
-                            } else if self.dialog.take().is_none() {
-                                if let Some(p) = self.prev.pop() {
-                                    self.next.push(self.page);
-                                    self.page = p
-                                }
-                            }
-                        }
-                        if ui.button("›").on_hover_text("Forward").clicked() {
-                            if let Some(p) = self.next.pop() {
-                                self.prev.push(self.page);
-                                self.page = p
-                            }
-                        }
-                        if ui
-                            .button("⟳")
-                            .on_hover_text("Refresh schedules and guide")
-                            .clicked()
-                        {
-                            self.refresh();
-                            self.sources();
-                            if self.page == Page::Table {
-                                self.load_table()
-                            }
-                        }
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            for i in 0..3 {
-                                let (r, s) = ui.allocate_exact_size(vec2(18., 26.), Sense::click());
-                                ui.painter().circle_filled(
-                                    r.center(),
-                                    6.,
-                                    [
-                                        Color32::from_rgb(248, 93, 93),
-                                        Color32::from_rgb(255, 191, 45),
-                                        Color32::from_rgb(53, 203, 112),
-                                    ][i],
-                                );
-                                if s.clicked() {
-                                    ctx.send_viewport_cmd(match i {
-                                        0 => ViewportCommand::Close,
-                                        1 => ViewportCommand::Minimized(true),
-                                        _ => ViewportCommand::Maximized(
-                                            !ctx.input(|i| i.viewport().maximized.unwrap_or(false)),
-                                        ),
-                                    })
-                                }
-                            }
-                            let drag = ui.allocate_response(
-                                vec2(ui.available_width(), 27.),
-                                Sense::click_and_drag(),
-                            );
-                            if drag.drag_started() {
-                                ctx.send_viewport_cmd(ViewportCommand::StartDrag)
-                            }
-                            if drag.double_clicked() {
-                                ctx.send_viewport_cmd(ViewportCommand::Maximized(
-                                    !ctx.input(|i| i.viewport().maximized.unwrap_or(false)),
-                                ))
-                            }
-                        });
-                    });
-                });
+        if !cinema {
+            self.window_strip(ctx);
         }
         if self.start.elapsed().as_millis() < 320
             || (self.games.is_empty() && self.busy && self.start.elapsed().as_millis() < 850)
@@ -1433,7 +1383,7 @@ impl eframe::App for App {
             ctx.request_repaint();
             return;
         }
-        if !cinema && (!self.playing.is_empty() || !self.notice.is_empty()) {
+        if !cinema && !self.playing.is_empty() {
             self.island(ctx);
         }
         self.advanced(ctx);
@@ -1469,7 +1419,9 @@ impl eframe::App for App {
                 ui.add_space(3. + 9. * delta);
                 ui.set_opacity(1. - 0.38 * delta);
                 match self.page {
-                    Page::Home | Page::Teams => self.home(ui),
+                    Page::Home => self.front_page(ui),
+                    Page::Watch | Page::Teams => self.home(ui),
+                    Page::Account => self.account_page(ui),
                     Page::Table => self.tables(ui),
                     Page::Guide => self.channel_list(ui, None),
                     Page::Settings => self.settings(ui),
@@ -1524,72 +1476,18 @@ impl eframe::App for App {
                                     |ui| {
                                         ui.set_width(w - 26.);
                                         ui.horizontal_wrapped(|ui| {
-                                            if g.state == 0 {
-                                                let minutes =
-                                                    (g.start - Local::now()).num_minutes();
-                                                if minutes > 0 {
-                                                    ui.strong(if minutes >= 1440 {
-                                                        format!(
-                                                            "Starts in {}d {}h",
-                                                            minutes / 1440,
-                                                            minutes % 1440 / 60
-                                                        )
-                                                    } else {
-                                                        format!(
-                                                            "Starts in {}h {}m",
-                                                            minutes / 60,
-                                                            minutes % 60
-                                                        )
-                                                    });
-                                                }
-                                            } else {
-                                                ui.strong(if g.state == 1 {
-                                                    "Live now"
-                                                } else {
-                                                    "Final"
-                                                });
+                                            if !menu
+                                                && g.action(false) != 0
+                                                && ui.button("▶  Watch").clicked()
+                                            {
+                                                self.open(&g, false);
                                             }
-                                            if !g.venue.is_empty() {
-                                                ui.colored_label(self.accent(), &g.venue);
+                                            if !menu && ui.button("Channels").clicked() {
+                                                self.dialog = Some((g.clone(), true))
                                             }
                                         });
                                     },
                                 );
-                                ui.horizontal_wrapped(|ui| {
-                                    for t in [&g.a, &g.b] {
-                                        let k = key(g.l, t);
-                                        if ui
-                                            .selectable_label(
-                                                self.fav.contains(&k),
-                                                format!("★ {}", t.code),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.follow(k)
-                                        }
-                                    }
-                                    if g.state == 0 {
-                                        if ui
-                                            .button(if self.reminders.contains_key(&g.id) {
-                                                "Cancel reminder"
-                                            } else {
-                                                "Remind me · 5 min"
-                                            })
-                                            .clicked()
-                                        {
-                                            if self.reminders.remove(&g.id).is_none() {
-                                                self.reminders.insert(
-                                                    g.id.clone(),
-                                                    (g.start.timestamp() - 300, g.title()),
-                                                );
-                                            }
-                                            self.save_config()
-                                        }
-                                    }
-                                    if !menu && ui.button("Channels").clicked() {
-                                        self.dialog = Some((g.clone(), true))
-                                    }
-                                });
                             } else {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.colored_label(self.accent(), g.title());

@@ -4,6 +4,12 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.8.0
+
+Home uses a dedicated lime and charcoal layout. Its carousel cycles every seven seconds through the next fixture for each favorite team, falling back to live games or the nearest kickoff. Select one of the five score cards for match details, stats, available lineups and channel options. Watch contains the full schedule. Profile and Settings are available from the navigation bar. Expanded playback hides the window strip.
+
+Home requests match and team photography from ESPN’s public sports feeds at runtime. Photos may illustrate a team rather than the current game. Availability depends on feed coverage. When imagery is unavailable the app uses team logos. No photos are bundled.
+
 ## Version 0.7.0
 
 Choose Sunrise, Olive, Espresso, Slate or OLED under Settings → Appearance. The selection is saved on this device. Resize from any edge or corner down to 320 × 260 logical pixels. Narrow windows use a page menu in place of the full navigation strip.
@@ -60,7 +66,7 @@ Home now features a spotlight carousel. Follow a team with the star in the match
 - Alternatively select M3U playlist and enter a URL or local file path plus an optional XMLTV guide. The app keeps both configurations with one active at a time. Switching takes effect after a successful connection.
 - New logins and playlist URLs are protected with Windows DPAPI in profile/sources.bin. Do not share your profile folder. Use HTTPS where supported. HTTP connections transmit credentials unencrypted.
 - Live TV lists channels with current guide matches. A click on a live or same-day match uses the best available channel match. Hold or right-click to choose a different source. Network names can be ambiguous.
-- A future match opens its poster. Follow a team here or star it in Standings. My Teams includes upcoming fixtures where the schedule feed provides them. Reminders work while the app is open.
+- A future match opens its poster. Follow a team here or star it in Standings. My Teams includes upcoming fixtures where the schedule feed provides them.
 - Video plays inside SportsHub. Browse or Back keeps a small live preview in the bottom island. Expand restores the video. Choose Fullscreen for a larger view and Esc to exit fullscreen.
 - Use the quality dropdown to switch between matching provider feeds. Labels like HD and FHD come from channel names. SportsHub retries a failed stream once, then tries other qualities and up to ten matching channels. Use Retry after the last failure.
 - Settings displays Xtream subscription status, expiration and connection counts where available. Reconnect refreshes the source and guide. M3U playlists have no standard subscription metadata.

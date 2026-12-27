@@ -44,7 +44,7 @@ impl App {
         PALETTES[self.theme].1.map(rgb)
     }
     pub fn light(&self) -> bool {
-        self.theme < 2
+        self.page != Page::Home && self.theme < 2
     }
     pub fn ink(&self) -> Color32 {
         if self.light() {
@@ -58,6 +58,9 @@ impl App {
         }
     }
     pub fn paper(&self) -> Color32 {
+        if self.page == Page::Home {
+            return rgb(0x161811);
+        }
         match self.theme {
             0 => rgb(0xFFF8F1),
             1 => rgb(0xF8F3E1),
@@ -67,6 +70,9 @@ impl App {
         }
     }
     pub fn accent(&self) -> Color32 {
+        if self.page == Page::Home {
+            return rgb(0xC9EB11);
+        }
         match self.theme {
             0 => rgb(0xA23E10),
             1 => rgb(0x41431B),
@@ -77,19 +83,23 @@ impl App {
     }
     pub fn configure(&mut self, ctx: &Context) {
         let cinema = !self.playing.is_empty() && !self.live.collapsed;
-        let id = if cinema { 5 } else { self.theme };
+        let id = if cinema || self.page == Page::Home {
+            5
+        } else {
+            self.theme
+        };
         if self.active_theme == Some(id) {
             return;
         }
         self.active_theme = Some(id);
-        let light = self.light() && !cinema;
+        let light = self.light() && id != 5;
         let mut v = if light {
             Visuals::light()
         } else {
             Visuals::dark()
         };
-        let ink = if cinema { Color32::WHITE } else { self.ink() };
-        let panel = if cinema { rgb(0x111115) } else { self.paper() };
+        let ink = if id == 5 { Color32::WHITE } else { self.ink() };
+        let panel = if id == 5 { rgb(0x111115) } else { self.paper() };
         v.panel_fill = panel;
         v.window_fill = panel;
         v.extreme_bg_color = mix(panel, ink, 0.07);

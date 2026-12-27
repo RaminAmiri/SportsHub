@@ -66,7 +66,7 @@ impl App {
         }
         let c = &self.live.queue[self.live.index];
         let Some(p) = &self.player else {
-            self.notice = "Player unavailable. Check libmpv-2.dll beside SportsHub.".into();
+            self.feedback = "Player unavailable. Check libmpv-2.dll beside SportsHub.".into();
             return;
         };
         self.playing = c.name.clone();
@@ -204,20 +204,6 @@ impl App {
         TopBottomPanel::bottom("island")
             .frame(Frame::NONE.inner_margin(10))
             .show(ctx, |ui| {
-                if self.playing.is_empty() {
-                    ui.horizontal(|ui| {
-                        ui.colored_label(self.accent(), "SportsHub");
-                        if !self.notice.is_empty() {
-                            if ui.small_button("×").clicked() {
-                                self.notice.clear()
-                            }
-                            ui.label(&self.notice);
-                        } else {
-                            ui.label("Live scores  /  Local time");
-                        }
-                    });
-                    return;
-                }
                 if ui.available_width() < 580. {
                     ui.horizontal(|ui| {
                         if ui.button("Expand").clicked() {

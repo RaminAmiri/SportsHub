@@ -36,65 +36,6 @@ fn ordered<'a>(games: &'a [Game], fav: &HashSet<String>, date: NaiveDate) -> Vec
 }
 
 impl App {
-    pub(super) fn navigation(&mut self, ui: &mut Ui) {
-        let width = ui.available_width();
-        let pages = [
-            (Page::Home, "Home"),
-            (Page::Teams, "My Teams"),
-            (Page::Table, "Standings"),
-            (Page::Guide, "Live TV"),
-            (Page::Settings, "Settings"),
-        ];
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(Vec2::splat(36.), Sense::hover());
-            style::logo(ui, r);
-            ui.label(RichText::new("SportsHub").size(22.).strong());
-            if width < 760. {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let current = pages.iter().find(|v| v.0 == self.page).unwrap().1;
-                    ui.menu_button(format!("{current}  ›"), |ui| {
-                        for (p, label) in pages {
-                            if ui.selectable_label(p == self.page, label).clicked() {
-                                self.go(p);
-                                ui.close_menu();
-                            }
-                        }
-                    });
-                });
-            } else {
-                ui.add_space(((width - 525.) * 0.5 - 167.).max(4.));
-                glass()
-                    .inner_margin(4)
-                    .fill(self.paper().gamma_multiply(0.60))
-                    .corner_radius(26)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 3.;
-                            for (page, title) in pages {
-                                let on = self.page == page;
-                                let btn =
-                                    Button::new(RichText::new(title).size(15.).color(if on {
-                                        self.paper()
-                                    } else {
-                                        self.ink()
-                                    }))
-                                    .corner_radius(22)
-                                    .min_size(vec2(76., 36.))
-                                    .fill(if on {
-                                        self.ink()
-                                    } else {
-                                        Color32::TRANSPARENT
-                                    });
-                                if ui.add(btn).clicked() {
-                                    self.go(page)
-                                }
-                            }
-                        });
-                    });
-            }
-        });
-        ui.add_space(if width > 750. { 12. } else { 3. });
-    }
     pub(super) fn spotlight(&mut self, ui: &mut Ui, games: &[Game]) {
         let list = ordered(games, &self.fav, self.date);
         if list.is_empty() {
