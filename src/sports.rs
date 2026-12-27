@@ -90,9 +90,9 @@ fn stats(ui: &mut Ui, v: &Value, g: &Game) {
         .striped(true)
         .min_col_width((ui.available_width() / 3. - 14.).max(65.))
         .show(ui, |ui| {
-            ui.colored_label(M, &g.a.code);
+            ui.colored_label(ui.visuals().text_color(), &g.a.code);
             ui.strong("Team comparison");
-            ui.colored_label(M, &g.b.code);
+            ui.colored_label(ui.visuals().text_color(), &g.b.code);
             ui.end_row();
             for a in list(left) {
                 if let Some(b) = list(right).find(|b| a["name"] == b["name"]) {
@@ -148,7 +148,10 @@ fn lineup(ui: &mut Ui, v: &Value, g: &Game, hide: bool) -> Option<Team> {
             }
             let soccer = side(&v["rosters"], &t.id);
             let players = side(&v["boxscore"]["players"], &t.id);
-            col.colored_label(M, format!("{}   {}", t.name, value(&soccer["formation"])));
+            col.colored_label(
+                col.visuals().text_color(),
+                format!("{}   {}", t.name, value(&soccer["formation"])),
+            );
             let mut count = 0;
             for group in std::iter::once(soccer).chain(list(&players["statistics"])) {
                 let entries = if group["roster"].is_array() {
@@ -250,11 +253,7 @@ impl App {
         let mut follow = None;
         let mut close = false;
         let modal = Modal::new(Id::new("team-profile"))
-            .frame(
-                glass::glass()
-                    .fill(Color32::from_rgb(15, 28, 43))
-                    .inner_margin(18),
-            )
+            .frame(glass::glass().fill(self.paper()).inner_margin(18))
             .show(ctx, |ui| {
                 ui.set_width((ctx.screen_rect().width() - 80.).min(700.));
                 ui.horizontal_wrapped(|ui| {
@@ -273,7 +272,7 @@ impl App {
                     }
                 });
                 let team = &p.info["team"];
-                ui.colored_label(M, LEAGUES[p.league].0);
+                ui.colored_label(ui.visuals().text_color(), LEAGUES[p.league].0);
                 if p.info.is_null() {
                     ui.spinner();
                     return;
@@ -291,9 +290,21 @@ impl App {
                             if let Some(mark) = outcome(g, &p.team.id) {
                                 ui.colored_label(
                                     match mark {
-                                        "W" => M,
-                                        "L" => Color32::LIGHT_RED,
-                                        _ => FAINT,
+                                        "W" => {
+                                            if self.light() {
+                                                style::rgb(0x176239)
+                                            } else {
+                                                M
+                                            }
+                                        }
+                                        "L" => {
+                                            if self.light() {
+                                                style::rgb(0xA42917)
+                                            } else {
+                                                Color32::LIGHT_RED
+                                            }
+                                        }
+                                        _ => self.ink(),
                                     },
                                     RichText::new(mark).strong().size(18.),
                                 )
@@ -440,10 +451,13 @@ impl App {
                     ui.horizontal_top(|ui| {
                         ui.add_sized(
                             [84., 22.],
-                            Label::new(
-                                RichText::new(format!("{period}   {clock}"))
-                                    .color(if row["scoringPlay"] == true { M } else { FAINT }),
-                            ),
+                            Label::new(RichText::new(format!("{period}   {clock}")).color(
+                                if row["scoringPlay"] == true {
+                                    self.accent()
+                                } else {
+                                    self.ink()
+                                },
+                            )),
                         );
                         ui.label(field(row, &["text", "description", "shortDescription"]));
                     });

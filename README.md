@@ -1,6 +1,16 @@
+<img src="assets/SportsHub.png" width="72" alt="SportsHub">
+
 # SportsHub for Windows
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
+
+## Version 0.7.0
+
+Choose Sunrise, Olive, Espresso, Slate or OLED under Settings → Appearance. The selection is saved on this device. Resize from any edge or corner down to 320 × 260 logical pixels. Narrow windows use a page menu in place of the full navigation strip.
+
+During playback move the pointer to reveal the controls. Drag the time bar to seek in the live buffer. Use the sliders icon for sources, tracks, hardware decoding and multiview. The back arrow keeps playback in the island while you browse. Double-click the picture to toggle fullscreen.
+
+Windows builds use windres for GNU Rust or rc for MSVC to embed the app icon. Run the optional `--startup-check` diagnostic from a writable directory to record the time from app state creation to first dashboard layout, fixture and image counts, and pending refresh status. It exits automatically after about eight seconds.
 
 ## Version 0.6.0
 

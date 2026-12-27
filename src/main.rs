@@ -5,6 +5,7 @@ mod data;
 mod player;
 mod sports;
 mod storage;
+mod style;
 use chrono::{Duration as Days, Local, NaiveDate};
 use data::*;
 use eframe::egui::*;
@@ -102,6 +103,10 @@ mod glass;
 mod live;
 use live::Live;
 struct App {
+    theme: usize,
+    active_theme: Option<usize>,
+    diagnostics: bool,
+    first_frame: Option<u128>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     games: Vec<Game>,
@@ -119,7 +124,7 @@ struct App {
     date: NaiveDate,
     fav: HashSet<String>,
     pins: HashMap<String, String>,
-    logos: HashMap<String, Vec<u8>>,
+    logos: HashMap<String, std::sync::Arc<[u8]>>,
     waiting: HashSet<String>,
     channels: Vec<Channel>,
     source: Source,
@@ -154,25 +159,6 @@ impl App {
     fn new(cc: &eframe::CreationContext) -> Self {
         let ctx = &cc.egui_ctx;
         egui_extras::install_image_loaders(ctx);
-        let mut v = Visuals::dark();
-        v.panel_fill = BG;
-        v.window_fill = Color32::from_rgb(16, 29, 41);
-        v.override_text_color = Some(Color32::WHITE);
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgba_unmultiplied(98, 140, 162, 50);
-        v.window_stroke = Stroke::new(1_f32, Color32::from_white_alpha(18));
-        v.widgets.hovered.weak_bg_fill = Color32::from_white_alpha(36);
-        v.widgets.hovered.bg_stroke = Stroke::new(1_f32, M);
-        for widget in [
-            &mut v.widgets.inactive,
-            &mut v.widgets.hovered,
-            &mut v.widgets.active,
-            &mut v.widgets.open,
-        ] {
-            widget.corner_radius = CornerRadius::same(16);
-        }
-        v.window_corner_radius = CornerRadius::same(24);
-        v.selection.bg_fill = Color32::from_rgb(30, 99, 91);
-        ctx.set_visuals(v);
         ctx.style_mut(|s| {
             s.spacing.button_padding = vec2(13., 8.);
             s.spacing.item_spacing = vec2(9., 9.);
@@ -192,6 +178,10 @@ impl App {
                 ..Default::default()
             });
         let mut app = Self {
+            theme: p["theme"].as_u64().unwrap_or(0).min(4) as usize,
+            active_theme: None,
+            diagnostics: std::env::args().any(|a| a == "--startup-check"),
+            first_frame: None,
             tx,
             rx,
             games: vec![],
@@ -241,11 +231,18 @@ impl App {
             notice: String::new(),
         };
         #[cfg(debug_assertions)]
+        if let Some(theme) =
+            std::env::args().find_map(|s| s.strip_prefix("--theme=")?.parse::<usize>().ok())
+        {
+            app.theme = theme.min(4);
+        }
+        #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--settings") {
             app.page = Page::Settings;
         }
         #[cfg(debug_assertions)]
-        if std::env::args().any(|a| a == "--grid-test" || a == "--pip-test") {
+        if std::env::args().any(|a| a == "--grid-test" || a == "--pip-test" || a == "--cinema-test")
+        {
             app.channels = ["test.y4m", "blue.ts", "green.ts", "yellow.ts"]
                 .into_iter()
                 .map(|f| Channel {
@@ -254,6 +251,11 @@ impl App {
                     ..Default::default()
                 })
                 .collect();
+            if std::env::args().any(|a| a == "--cinema-test") {
+                app.channels[0].name = "SportsHub  •  Test broadcast".into();
+                app.play(0, &[]);
+                return app;
+            }
             app.play(0, &[]);
             if std::env::args().any(|a| a == "--pip-test") {
                 app.demo_pip(ctx)
@@ -296,8 +298,7 @@ impl App {
         app
     }
     fn save_config(&mut self) {
-        let mut v =
-            json!({"hide":self.hide,"teams":self.fav,"pins":self.pins,"reminders":self.reminders});
+        let mut v = json!({"theme":self.theme,"hide":self.hide,"teams":self.fav,"pins":self.pins,"reminders":self.reminders});
         if !dir().join("sources.bin").exists() && self.source.configured() {
             let old = read_json(dir().join("preferences.json"));
             if old["playlist"].is_string() {
@@ -606,7 +607,7 @@ impl App {
                     if self.logos.len() >= 384 {
                         self.logos.clear();
                     }
-                    self.logos.insert(url, b);
+                    self.logos.insert(url, b.into());
                 }
                 _ => {}
             }
@@ -903,25 +904,22 @@ impl App {
             }
         }
     }
-    fn home(&mut self, ui: &mut Ui) {
-        ScrollArea::horizontal().id_salt("leagues").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(self.filter.is_none(), "All leagues")
-                    .clicked()
-                {
-                    self.filter = None;
-                    self.refresh()
-                }
-                for (l, (name, _)) in LEAGUES.iter().enumerate() {
-                    if ui.selectable_label(self.filter == Some(l), *name).clicked() {
-                        self.filter = Some(l);
+    fn filters(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ComboBox::from_id_salt("league-select")
+                .selected_text(self.filter.map(|l| LEAGUES[l].0).unwrap_or("All leagues"))
+                .width(132.)
+                .show_ui(ui, |ui| {
+                    let mut chosen = self.filter;
+                    ui.selectable_value(&mut chosen, None, "All leagues");
+                    for (l, (name, _)) in LEAGUES.iter().enumerate() {
+                        ui.selectable_value(&mut chosen, Some(l), *name);
+                    }
+                    if chosen != self.filter {
+                        self.filter = chosen;
                         self.refresh()
                     }
-                }
-            });
-        });
-        ui.horizontal_wrapped(|ui| {
+                });
             if ui.button("‹").clicked() {
                 self.date -= Days::days(1);
                 self.refresh()
@@ -931,7 +929,7 @@ impl App {
                 self.date += Days::days(1);
                 self.refresh()
             }
-            if ui.button("Today").clicked() {
+            if self.date != today() && ui.button("Today").clicked() {
                 self.date = today();
                 self.refresh()
             }
@@ -946,12 +944,22 @@ impl App {
                 self.hide = !self.hide;
                 self.save_config()
             }
-            if self.busy {
-                ui.spinner();
-            } else {
-                ui.small(&self.status);
+            if ui.available_width() > 155. {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.busy {
+                        ui.spinner();
+                    } else {
+                        ui.small(&self.status);
+                    }
+                });
             }
         });
+    }
+    fn home(&mut self, ui: &mut Ui) {
+        let compact = ui.available_height() < 430. || ui.available_width() < 560.;
+        if !compact {
+            self.filters(ui);
+        }
         let games: Vec<_> = self
             .games
             .iter()
@@ -992,6 +1000,9 @@ impl App {
             if self.page == Page::Teams && self.fav.is_empty() {
                 ui.heading("Follow a team from Standings to see its upcoming games.");
             }
+            if compact {
+                self.filters(ui);
+            }
             self.spotlight(ui, &games);
             let mut count = 0;
             for (k, name) in ["Live now", "Scheduled", "Tomorrow", "In two days", "Final"]
@@ -1018,12 +1029,15 @@ impl App {
                 ui.add_space(8.);
                 ui.horizontal(|ui| {
                     ui.heading(*name);
-                    ui.colored_label(M, row.len().to_string());
+                    ui.colored_label(self.accent(), row.len().to_string());
                 });
+                let viewport = ui.available_width();
+                let card_width = ((viewport + 9.) / ((viewport / 264.).floor().clamp(1., 6.)) - 9.)
+                    .clamp(248., 350.);
                 ScrollArea::horizontal().id_salt(k).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         for g in row {
-                            self.poster(ui, g, 284., 158., false)
+                            self.poster(ui, g, card_width, card_width * 0.55, false)
                         }
                     });
                 });
@@ -1079,7 +1093,10 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.add_sized([284., 24.], Label::new("Rank     /     Team"));
                         for (_, name) in standings_cols(self.league) {
-                            ui.add_sized([55., 24.], Label::new(RichText::new(*name).color(M)));
+                            ui.add_sized(
+                                [55., 24.],
+                                Label::new(RichText::new(*name).color(self.accent())),
+                            );
                         }
                     });
                     for (i, row) in list(rows).enumerate() {
@@ -1172,8 +1189,9 @@ impl App {
     }
     fn settings(&mut self, ui: &mut Ui) {
         ScrollArea::vertical().show(ui,|ui|{
+            self.themes(ui);
             ui.add_space(8.);
-            ui.horizontal(|ui|{
+            ui.horizontal_wrapped(|ui|{
                 ui.heading("IPTV connection");
                 ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
                     ui.hyperlink_to("© 2026 @Ramiirio","https://x.com/Ramiirio");
@@ -1181,10 +1199,10 @@ impl App {
             });
             ui.label("Choose a source for live channels and the TV guide.");
             ui.add_space(6.);
-            Frame::NONE.fill(Color32::from_rgb(18,32,44)).corner_radius(20).inner_margin(22).show(ui,|ui|{
-                ui.set_max_width(680.);
+            glass::glass().fill(self.paper().gamma_multiply(0.87)).inner_margin(if ui.available_width()<500.{12}else{22}).show(ui,|ui|{
+                ui.set_width(ui.available_width().min(780.));
                 ui.add_enabled_ui(!self.loading,|ui|{
-                    ui.horizontal(|ui|{
+                    ui.horizontal_wrapped(|ui|{
                         ui.selectable_value(&mut self.draft.xtream,true,"Xtream Codes");
                         ui.selectable_value(&mut self.draft.xtream,false,"M3U playlist");
                     });
@@ -1196,12 +1214,15 @@ impl App {
                     let d=&mut self.draft;
                     if d.xtream{
                         field(ui,"Server URL",&mut d.server,"https://provider.example:8443",false);
-                        if d.server.trim().starts_with("http://"){ui.colored_label(Color32::LIGHT_RED,"HTTP sends your login without encryption. Use HTTPS if available.");}
-                        ui.columns(2,|cols|{
+                        if d.server.trim().starts_with("http://"){ui.colored_label(Color32::from_rgb(206,79,52),"HTTP sends your login without encryption. Use HTTPS if available.");}
+                        if ui.available_width()<430.{
+ field(ui,"Username",&mut d.username,"Provider username",false);
+ field(ui,"Password",&mut d.password,"Provider password",!self.reveal);
+ }else{ui.columns(2,|cols|{
                             field(&mut cols[0],"Username",&mut d.username,"Provider username",false);
                             field(&mut cols[1],"Password",&mut d.password,"Provider password",!self.reveal);
-                        });
-                        ui.horizontal(|ui|{
+                        });}
+                        ui.horizontal_wrapped(|ui|{
                             ui.label("Stream format");
                             ui.selectable_value(&mut d.hls,false,"MPEG-TS");
                             ui.selectable_value(&mut d.hls,true,"HLS");
@@ -1213,12 +1234,12 @@ impl App {
                     }
                     ui.checkbox(&mut self.reveal,"Show password and private URLs");
                     ui.small("Saved sources are protected by your Windows account. Only one source is active at a time.");
-                    if ui.add(Button::new(RichText::new("Connect & save").strong().color(BG)).fill(M).corner_radius(16)).clicked(){
+                    if ui.add(Button::new(RichText::new("Connect & save").strong().color(self.paper())).fill(self.ink()).corner_radius(16)).clicked(){
                         self.reveal=false;self.connect(self.draft.clone());
                     }
                 });
                 if self.loading{ui.spinner();}
-                if !self.feedback.is_empty(){ui.colored_label(M,&self.feedback);}
+                if !self.feedback.is_empty(){ui.colored_label(self.accent(),&self.feedback);}
             });
             if self.source.configured(){
                 ui.small(&self.guide_status);ui.label(&self.account);if ui.button("Reconnect").clicked(){self.sources()}
@@ -1239,6 +1260,17 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--cinema-test") {
+            self.live.hud = None;
+        }
+        let logical = ctx.screen_rect().size() * ctx.zoom_factor();
+        let zoom = (logical.x / 400.).min(logical.y / 420.).clamp(0.73, 1.);
+        if (ctx.zoom_factor() - zoom).abs() > 0.015 {
+            ctx.set_zoom_factor(zoom);
+        }
+        self.configure(ctx);
+        style::resize(ctx);
         self.poll(ctx);
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--team-test") && self.profile.is_none() {
@@ -1265,7 +1297,7 @@ impl eframe::App for App {
             }
         }
         #[cfg(debug_assertions)]
-        if std::env::args().any(|a| a == "--snapshot") && self.start.elapsed().as_secs() > 6 {
+        if std::env::args().any(|a| a == "--snapshot") && self.start.elapsed().as_secs() > 5 {
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
             {
                 for ev in ctx.input(|i| i.events.clone()) {
@@ -1286,79 +1318,90 @@ impl eframe::App for App {
         if self.profile.is_none() && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.dialog = None
         }
-        glass::backdrop(ctx);
-        TopBottomPanel::top("chrome")
-            .frame(Frame::NONE.inner_margin(9))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("‹").on_hover_text("Back").clicked() {
-                        if !self.playing.is_empty() && !self.live.collapsed {
-                            self.live.collapsed = true;
-                            if self.live.fullscreen {
-                                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
-                                self.live.fullscreen = false;
+        let cinema = !self.playing.is_empty() && !self.live.collapsed;
+        if cinema {
+            ctx.layer_painter(LayerId::background()).rect_filled(
+                ctx.screen_rect(),
+                0,
+                Color32::BLACK,
+            );
+        } else {
+            self.canvas(ctx);
+        }
+        if !cinema || !self.live.fullscreen {
+            TopBottomPanel::top("chrome")
+                .frame(Frame::NONE.inner_margin(9))
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        if ui.button("‹").on_hover_text("Back").clicked() {
+                            if !self.playing.is_empty() && !self.live.collapsed {
+                                self.live.collapsed = true;
+                                if self.live.fullscreen {
+                                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+                                    self.live.fullscreen = false;
+                                }
+                            } else if self.dialog.take().is_none() {
+                                if let Some(p) = self.prev.pop() {
+                                    self.next.push(self.page);
+                                    self.page = p
+                                }
                             }
-                        } else if self.dialog.take().is_none() {
-                            if let Some(p) = self.prev.pop() {
-                                self.next.push(self.page);
+                        }
+                        if ui.button("›").on_hover_text("Forward").clicked() {
+                            if let Some(p) = self.next.pop() {
+                                self.prev.push(self.page);
                                 self.page = p
                             }
                         }
-                    }
-                    if ui.button("›").on_hover_text("Forward").clicked() {
-                        if let Some(p) = self.next.pop() {
-                            self.prev.push(self.page);
-                            self.page = p
-                        }
-                    }
-                    if ui
-                        .button("⟳")
-                        .on_hover_text("Refresh schedules and guide")
-                        .clicked()
-                    {
-                        self.refresh();
-                        self.sources();
-                        if self.page == Page::Table {
-                            self.load_table()
-                        }
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        for i in 0..3 {
-                            let (r, s) = ui.allocate_exact_size(vec2(18., 26.), Sense::click());
-                            ui.painter().circle_filled(
-                                r.center(),
-                                6.,
-                                [
-                                    Color32::from_rgb(248, 93, 93),
-                                    Color32::from_rgb(255, 191, 45),
-                                    Color32::from_rgb(53, 203, 112),
-                                ][i],
-                            );
-                            if s.clicked() {
-                                ctx.send_viewport_cmd(match i {
-                                    0 => ViewportCommand::Close,
-                                    1 => ViewportCommand::Minimized(true),
-                                    _ => ViewportCommand::Maximized(
-                                        !ctx.input(|i| i.viewport().maximized.unwrap_or(false)),
-                                    ),
-                                })
+                        if ui
+                            .button("⟳")
+                            .on_hover_text("Refresh schedules and guide")
+                            .clicked()
+                        {
+                            self.refresh();
+                            self.sources();
+                            if self.page == Page::Table {
+                                self.load_table()
                             }
                         }
-                        let drag = ui.allocate_response(
-                            vec2(ui.available_width(), 27.),
-                            Sense::click_and_drag(),
-                        );
-                        if drag.drag_started() {
-                            ctx.send_viewport_cmd(ViewportCommand::StartDrag)
-                        }
-                        if drag.double_clicked() {
-                            ctx.send_viewport_cmd(ViewportCommand::Maximized(
-                                !ctx.input(|i| i.viewport().maximized.unwrap_or(false)),
-                            ))
-                        }
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            for i in 0..3 {
+                                let (r, s) = ui.allocate_exact_size(vec2(18., 26.), Sense::click());
+                                ui.painter().circle_filled(
+                                    r.center(),
+                                    6.,
+                                    [
+                                        Color32::from_rgb(248, 93, 93),
+                                        Color32::from_rgb(255, 191, 45),
+                                        Color32::from_rgb(53, 203, 112),
+                                    ][i],
+                                );
+                                if s.clicked() {
+                                    ctx.send_viewport_cmd(match i {
+                                        0 => ViewportCommand::Close,
+                                        1 => ViewportCommand::Minimized(true),
+                                        _ => ViewportCommand::Maximized(
+                                            !ctx.input(|i| i.viewport().maximized.unwrap_or(false)),
+                                        ),
+                                    })
+                                }
+                            }
+                            let drag = ui.allocate_response(
+                                vec2(ui.available_width(), 27.),
+                                Sense::click_and_drag(),
+                            );
+                            if drag.drag_started() {
+                                ctx.send_viewport_cmd(ViewportCommand::StartDrag)
+                            }
+                            if drag.double_clicked() {
+                                ctx.send_viewport_cmd(ViewportCommand::Maximized(
+                                    !ctx.input(|i| i.viewport().maximized.unwrap_or(false)),
+                                ))
+                            }
+                        });
                     });
                 });
-            });
+        }
         if self.start.elapsed().as_millis() < 320
             || (self.games.is_empty() && self.busy && self.start.elapsed().as_millis() < 850)
         {
@@ -1366,13 +1409,17 @@ impl eframe::App for App {
                 let painter = ui.painter().clone();
                 let p = &painter;
                 let c = ui.max_rect().center();
+                style::logo(
+                    ui,
+                    Rect::from_center_size(c - vec2(0., 33.), Vec2::splat(66.)),
+                );
                 let t = self.start.elapsed().as_secs_f32() * 5.;
                 for i in 0..28 {
                     let a = t + i as f32 * 0.13;
                     p.circle_filled(
-                        c + vec2(a.cos(), a.sin()) * 34. - vec2(0., 33.),
+                        c + vec2(a.cos(), a.sin()) * 48. - vec2(0., 33.),
                         3.,
-                        M.gamma_multiply(i as f32 / 28.),
+                        self.accent().gamma_multiply(i as f32 / 28.),
                     );
                 }
                 p.text(
@@ -1380,19 +1427,36 @@ impl eframe::App for App {
                     Align2::CENTER_CENTER,
                     "SportsHub",
                     FontId::proportional(37.),
-                    M,
+                    self.ink(),
                 );
             });
             ctx.request_repaint();
             return;
         }
-        self.island(ctx);
+        if !cinema && (!self.playing.is_empty() || !self.notice.is_empty()) {
+            self.island(ctx);
+        }
         self.advanced(ctx);
         CentralPanel::default()
-            .frame(Frame::NONE.inner_margin(18))
+            .frame(
+                Frame::NONE
+                    .fill(if cinema {
+                        Color32::BLACK
+                    } else {
+                        Color32::TRANSPARENT
+                    })
+                    .inner_margin(if cinema {
+                        0
+                    } else if ctx.screen_rect().width() < 620. {
+                        10
+                    } else {
+                        24
+                    }),
+            )
             .show(ctx, |ui| {
                 if !self.playing.is_empty() && !self.live.collapsed {
                     self.video(ui);
+                    self.overlay(ui);
                     return;
                 }
                 self.navigation(ui);
@@ -1411,6 +1475,23 @@ impl eframe::App for App {
                     Page::Settings => self.settings(ui),
                 }
             });
+        if self.diagnostics {
+            self.first_frame
+                .get_or_insert(self.start.elapsed().as_millis());
+            if self.start.elapsed().as_secs() >= 8 {
+                let _ = fs::write(
+                    "startup-check.txt",
+                    format!(
+                        "dashboard_ms={} games={} loaded_images={} refresh_pending={}",
+                        self.first_frame.unwrap_or_default(),
+                        self.games.len(),
+                        self.logos.values().filter(|b| !b.is_empty()).count(),
+                        self.busy
+                    ),
+                );
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        }
         if self.profile.is_some() {
             self.profile_window(ctx);
             return;
@@ -1420,13 +1501,9 @@ impl eframe::App for App {
                 g = latest.clone();
             }
             let modal = Modal::new(Id::new("fixture"))
-                .frame(
-                    glass::glass()
-                        .fill(Color32::from_rgba_unmultiplied(15, 28, 43, 247))
-                        .inner_margin(18),
-                )
+                .frame(glass::glass().fill(self.paper()).inner_margin(18))
                 .show(ctx, |ui| {
-                    let w = (ctx.screen_rect().width() - 70.).min(755.);
+                    let w = (ctx.screen_rect().width() - 52.).min(755.);
                     ui.set_width(w);
                     ScrollArea::vertical()
                         .min_scrolled_height((ctx.screen_rect().height() - 95.).clamp(100., 490.))
@@ -1442,38 +1519,42 @@ impl eframe::App for App {
                             });
                             if self.tab == sports::Tab::Overview {
                                 self.poster(ui, &g, w, 265., true);
-                                glass::glass().show(ui, |ui| {
-                                    ui.set_width(w - 26.);
-                                    ui.horizontal_wrapped(|ui| {
-                                        if g.state == 0 {
-                                            let minutes = (g.start - Local::now()).num_minutes();
-                                            if minutes > 0 {
-                                                ui.strong(if minutes >= 1440 {
-                                                    format!(
-                                                        "Starts in {}d {}h",
-                                                        minutes / 1440,
-                                                        minutes % 1440 / 60
-                                                    )
+                                glass::glass().fill(self.ink().gamma_multiply(0.07)).show(
+                                    ui,
+                                    |ui| {
+                                        ui.set_width(w - 26.);
+                                        ui.horizontal_wrapped(|ui| {
+                                            if g.state == 0 {
+                                                let minutes =
+                                                    (g.start - Local::now()).num_minutes();
+                                                if minutes > 0 {
+                                                    ui.strong(if minutes >= 1440 {
+                                                        format!(
+                                                            "Starts in {}d {}h",
+                                                            minutes / 1440,
+                                                            minutes % 1440 / 60
+                                                        )
+                                                    } else {
+                                                        format!(
+                                                            "Starts in {}h {}m",
+                                                            minutes / 60,
+                                                            minutes % 60
+                                                        )
+                                                    });
+                                                }
+                                            } else {
+                                                ui.strong(if g.state == 1 {
+                                                    "Live now"
                                                 } else {
-                                                    format!(
-                                                        "Starts in {}h {}m",
-                                                        minutes / 60,
-                                                        minutes % 60
-                                                    )
+                                                    "Final"
                                                 });
                                             }
-                                        } else {
-                                            ui.strong(if g.state == 1 {
-                                                "Live now"
-                                            } else {
-                                                "Final"
-                                            });
-                                        }
-                                        if !g.venue.is_empty() {
-                                            ui.colored_label(M, &g.venue);
-                                        }
-                                    });
-                                });
+                                            if !g.venue.is_empty() {
+                                                ui.colored_label(self.accent(), &g.venue);
+                                            }
+                                        });
+                                    },
+                                );
                                 ui.horizontal_wrapped(|ui| {
                                     for t in [&g.a, &g.b] {
                                         let k = key(g.l, t);
@@ -1511,7 +1592,7 @@ impl eframe::App for App {
                                 });
                             } else {
                                 ui.horizontal_wrapped(|ui| {
-                                    ui.colored_label(M, g.title());
+                                    ui.colored_label(self.accent(), g.title());
                                     ui.strong(g.score(self.hide));
                                 });
                             }
@@ -1581,8 +1662,18 @@ fn main() -> eframe::Result {
         "SportsHub",
         eframe::NativeOptions {
             viewport: ViewportBuilder::default()
-                .with_inner_size([1250., 790.])
-                .with_min_inner_size([730., 470.])
+                .with_inner_size(
+                    if cfg!(debug_assertions) && std::env::args().any(|a| a == "--tiny") {
+                        [320., 260.]
+                    } else if cfg!(debug_assertions) && std::env::args().any(|a| a == "--small") {
+                        [380., 610.]
+                    } else {
+                        [1250., 790.]
+                    },
+                )
+                .with_icon(style::shared_icon())
+                .with_resizable(true)
+                .with_min_inner_size([320., 260.])
                 .with_decorations(false),
             ..Default::default()
         },

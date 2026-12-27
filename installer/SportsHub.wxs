@@ -5,12 +5,21 @@
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" Platform="x64" />
     <MajorUpgrade DowngradeErrorMessage="A newer SportsHub version is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="medium"/>
+    <Icon Id="SportsHub.ico" SourceFile="$(var.Payload)\assets\SportsHub.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="SportsHub.ico"/>
     <Property Id="ARPCONTACT" Value="@Ramiirio"/>
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/RaminAmiri/SportsHub"/>
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="LocalAppDataFolder">
         <Directory Id="Apps" Name="Programs">
           <Directory Id="INSTALLDIR" Name="SportsHub">
+            <Directory Id="Artwork" Name="assets">
+              <Component Id="Brand" Guid="678FF427-6DCD-4B05-A0DE-C39F517A23CC" Win64="yes">
+                <RegistryValue Root="HKCU" Key="Software\SportsHub" Name="Artwork" Type="integer" Value="1" KeyPath="yes"/>
+                <File Id="Logo" Source="$(var.Payload)\assets\SportsHub.png"/>
+                <RemoveFolder Id="RemoveArtwork" On="uninstall"/>
+              </Component>
+            </Directory>
             <Component Id="App" Guid="6963E235-B562-42A7-A1B2-C15D7569287B" Win64="yes">
               <RegistryValue Root="HKCU" Key="Software\SportsHub" Name="Version" Type="string" Value="[ProductVersion]" KeyPath="yes"/>
               <File Id="Exe" Source="$(var.Payload)\SportsHub.exe"/>
@@ -24,13 +33,14 @@
       </Directory>
       <Directory Id="ProgramMenuFolder">
         <Component Id="Launcher" Guid="DF53EFBD-9ABA-488E-8C16-B5C8921F303D" Win64="yes">
-          <Shortcut Id="StartMenu" Name="SportsHub" Target="[#Exe]" WorkingDirectory="INSTALLDIR"/>
+          <Shortcut Id="StartMenu" Icon="SportsHub.ico" Name="SportsHub" Target="[#Exe]" WorkingDirectory="INSTALLDIR"/>
           <RegistryValue Root="HKCU" Key="Software\SportsHub" Name="Shortcut" Type="integer" Value="1" KeyPath="yes"/>
         </Component>
       </Directory>
     </Directory>
     <Feature Id="Main" Title="SportsHub" Level="1">
       <ComponentRef Id="App"/>
+      <ComponentRef Id="Brand"/>
       <ComponentRef Id="Launcher"/>
     </Feature>
   </Product>

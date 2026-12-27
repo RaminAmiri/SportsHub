@@ -8,35 +8,6 @@ pub(super) fn glass() -> Frame {
         .stroke(Stroke::new(1_f32, Color32::from_white_alpha(36)))
 }
 
-pub(super) fn backdrop(ctx: &Context) {
-    let r = ctx.screen_rect();
-    let p = ctx.layer_painter(LayerId::background());
-    let mut mesh = Mesh::default();
-    for j in 0..=16u32 {
-        for i in 0..=24u32 {
-            let x = i as f32 / 24.;
-            let y = j as f32 / 16.;
-            let glow = |cx: f32, cy: f32| (-6. * (x - cx).powi(2) - 5. * (y - cy).powi(2)).exp();
-            let a = glow(0.08, 0.05);
-            let b = glow(0.92, 0.32);
-            mesh.colored_vertex(
-                r.min + vec2(x * r.width(), y * r.height()),
-                Color32::from_rgb(
-                    (6. + a * 5. + b * 26.) as u8,
-                    (11. + a * 49. + b * 13.) as u8,
-                    (20. + a * 48. + b * 48.) as u8,
-                ),
-            );
-            if i > 0 && j > 0 {
-                let n = j * 25 + i;
-                mesh.add_triangle(n - 26, n - 25, n);
-                mesh.add_triangle(n - 26, n, n - 1);
-            }
-        }
-    }
-    p.add(Shape::mesh(mesh));
-}
-
 fn ordered<'a>(games: &'a [Game], fav: &HashSet<String>, date: NaiveDate) -> Vec<&'a Game> {
     let now = Local::now();
     let mut list: Vec<_> = games
@@ -66,51 +37,63 @@ fn ordered<'a>(games: &'a [Game], fav: &HashSet<String>, date: NaiveDate) -> Vec
 
 impl App {
     pub(super) fn navigation(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(31., 38.), Sense::hover());
-            for (i, h) in [11., 23., 16.].into_iter().enumerate() {
-                ui.painter().rect_filled(
-                    Rect::from_center_size(r.center() + vec2(i as f32 * 8. - 8., 0.), vec2(5., h)),
-                    3,
-                    M,
-                );
-            }
-            ui.label(RichText::new("SportsHub").size(23.).strong());
-            ui.add_space(12.);
-            glass().inner_margin(4).corner_radius(26).show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.;
-                    for (p, label) in [
-                        (Page::Home, "Home"),
-                        (Page::Teams, "My Teams"),
-                        (Page::Table, "Standings"),
-                        (Page::Guide, "Live TV"),
-                        (Page::Settings, "Settings"),
-                    ] {
-                        let on = self.page == p;
-                        let t =
-                            ui.ctx()
-                                .animate_bool_with_time(Id::new(("nav", p as u8)), on, 0.18);
-                        if ui
-                            .add(
-                                Button::new(RichText::new(label).strong().color(if t > 0.55 {
-                                    BG
-                                } else {
-                                    Color32::WHITE
-                                }))
-                                .corner_radius(19)
-                                .fill(M.gamma_multiply(t))
-                                .min_size(vec2(0., 34.)),
-                            )
-                            .clicked()
-                        {
-                            self.go(p)
+        let width = ui.available_width();
+        let pages = [
+            (Page::Home, "Home"),
+            (Page::Teams, "My Teams"),
+            (Page::Table, "Standings"),
+            (Page::Guide, "Live TV"),
+            (Page::Settings, "Settings"),
+        ];
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(36.), Sense::hover());
+            style::logo(ui, r);
+            ui.label(RichText::new("SportsHub").size(22.).strong());
+            if width < 760. {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let current = pages.iter().find(|v| v.0 == self.page).unwrap().1;
+                    ui.menu_button(format!("{current}  ›"), |ui| {
+                        for (p, label) in pages {
+                            if ui.selectable_label(p == self.page, label).clicked() {
+                                self.go(p);
+                                ui.close_menu();
+                            }
                         }
-                    }
+                    });
                 });
-            });
+            } else {
+                ui.add_space(((width - 525.) * 0.5 - 167.).max(4.));
+                glass()
+                    .inner_margin(4)
+                    .fill(self.paper().gamma_multiply(0.60))
+                    .corner_radius(26)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.;
+                            for (page, title) in pages {
+                                let on = self.page == page;
+                                let btn =
+                                    Button::new(RichText::new(title).size(15.).color(if on {
+                                        self.paper()
+                                    } else {
+                                        self.ink()
+                                    }))
+                                    .corner_radius(22)
+                                    .min_size(vec2(76., 36.))
+                                    .fill(if on {
+                                        self.ink()
+                                    } else {
+                                        Color32::TRANSPARENT
+                                    });
+                                if ui.add(btn).clicked() {
+                                    self.go(page)
+                                }
+                            }
+                        });
+                    });
+            }
         });
-        ui.add_space(6.);
+        ui.add_space(if width > 750. { 12. } else { 3. });
     }
     pub(super) fn spotlight(&mut self, ui: &mut Ui, games: &[Game]) {
         let list = ordered(games, &self.fav, self.date);
@@ -122,9 +105,13 @@ impl App {
             .with(("spotlight", self.date, self.filter, self.page as u8));
         let index = ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(0) % list.len();
         let g = list[index];
-        let wide = ui.available_width() > 880.;
+        let wide = ui.available_width() > 745.;
         let width = ui.available_width();
-        let side = if wide { (width * 0.29).min(390.) } else { 0. };
+        let side = if wide {
+            (width * 0.34).clamp(300., 470.)
+        } else {
+            0.
+        };
         let w = if wide {
             width - side - ui.spacing().item_spacing.x
         } else {
@@ -135,11 +122,11 @@ impl App {
                 RichText::new(if self.favorite(g) {
                     "★   My teams"
                 } else {
-                    "Spotlight"
+                    "Match spotlight"
                 })
-                .size(19.)
+                .size(24.)
                 .strong()
-                .color(M),
+                .color(self.ink()),
             );
             if list.len() > 1 {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -154,7 +141,13 @@ impl App {
         });
         ui.horizontal_top(|ui| {
             let pos = ui.next_widget_position();
-            let h = 266.;
+            let h = if wide {
+                292.
+            } else if width < 500. {
+                213.
+            } else {
+                260.
+            };
             ui.allocate_ui_with_layout(vec2(w, h), Layout::top_down(Align::Min), |ui| {
                 self.poster(ui, g, w, h, true);
             });
@@ -174,24 +167,36 @@ impl App {
             }
             if wide {
                 ui.allocate_ui_with_layout(vec2(side, h), Layout::top_down(Align::Min), |ui| {
-                    glass().show(ui, |ui| {
-                        ui.set_width(side - 26.);
-                        ui.set_min_height(h - 26.);
-                        ui.label(RichText::new("Match centre").strong().size(19.));
-                        ui.colored_label(M, LEAGUES[g.l].0);
-                        ui.label(
-                            RichText::new(g.start.format("%a, %d %b   ·   %H:%M").to_string())
-                                .size(16.),
-                        );
+                    let colors = self.colors();
+                    let (bg, fg, badge, accent) = match self.theme {
+                        0 => (colors[2], style::rgb(0x241708), colors[3], Color32::BLACK),
+                        1 => (colors[1], style::rgb(0x20220E), colors[0], colors[3]),
+                        2 => (colors[2], colors[3], colors[3], colors[0]),
+                        3 => (colors[2], Color32::WHITE, colors[3], Color32::WHITE),
+                        _ => (colors[2], Color32::WHITE, colors[3], Color32::BLACK),
+                    };
+                    glass().inner_margin(16).fill(bg).show(ui, |ui| {
+                        ui.set_width(side - 34.);
+                        ui.set_min_height(h - 34.);
+                        ui.visuals_mut().override_text_color = Some(fg);
+                        ui.visuals_mut().widgets.inactive.weak_bg_fill = fg.gamma_multiply(0.09);
+                        ui.visuals_mut().widgets.hovered.weak_bg_fill = fg.gamma_multiply(0.17);
+                        ui.horizontal(|ui| {
+                            ui.strong(LEAGUES[g.l].0);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.label(g.start.format("%a, %b %d").to_string());
+                            });
+                        });
+                        ui.label(RichText::new(g.start.format("%H:%M").to_string()).size(54.));
                         ui.add(
                             Label::new(if g.venue.is_empty() {
-                                "Venue to be confirmed"
+                                "Local start time"
                             } else {
                                 &g.venue
                             })
                             .truncate(),
                         );
-                        ui.separator();
+                        ui.spacing_mut().item_spacing.y = 6.;
                         for team in [&g.a, &g.b] {
                             ui.horizontal(|ui| {
                                 let k = key(g.l, team);
@@ -216,7 +221,10 @@ impl App {
                             }
                             if g.action(false) != 0
                                 && ui
-                                    .add(Button::new(RichText::new("Watch").color(BG)).fill(M))
+                                    .add(
+                                        Button::new(RichText::new("Watch  ›").color(accent))
+                                            .fill(badge),
+                                    )
                                     .clicked()
                             {
                                 self.open(g, false)

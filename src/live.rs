@@ -1,5 +1,6 @@
 use super::*;
 mod advanced;
+mod cinema;
 
 #[derive(Default)]
 pub(super) struct Live {
@@ -11,6 +12,7 @@ pub(super) struct Live {
     pub collapsed: bool,
     pub(super) fullscreen: bool,
     exhausted: bool,
+    pub(super) hud: Option<f64>,
     tools: advanced::Controls,
 }
 
@@ -79,6 +81,7 @@ impl App {
         ]);
         self.dialog = None;
         self.live.texture = None;
+        self.live.hud = None;
         self.live.progress = None;
         self.started = Instant::now();
         self.paused = false;
@@ -104,7 +107,9 @@ impl App {
         self.update_tiles(ctx);
         let Some(p) = &mut self.player else { return };
         ctx.request_repaint_after(Duration::from_millis(
-            if self.live.collapsed && !self.live.tools.pip {
+            if self.live.tools.extra.is_empty() && (self.paused || self.live.exhausted) {
+                200
+            } else if self.live.collapsed && !self.live.tools.pip {
                 100
             } else {
                 33
@@ -115,6 +120,7 @@ impl App {
         }
         self.paused = p.flag("pause") == Some(true);
         let pos = p.seconds();
+        let unchanged = pos == self.live.progress;
         if self.paused || (pos.is_some() && pos != self.live.progress) {
             self.started = Instant::now();
             self.live.progress = pos;
@@ -128,9 +134,7 @@ impl App {
             }
             return;
         }
-        if self.paused && self.live.texture.is_some() {
-            return;
-        }
+
         let width =
             ((ctx.screen_rect().width() * ctx.pixels_per_point()) as usize).clamp(320, 1920) / 32
                 * 32;
@@ -143,6 +147,15 @@ impl App {
         } else {
             width
         };
+        if (self.paused || unchanged && pos.is_some())
+            && self
+                .live
+                .texture
+                .as_ref()
+                .is_some_and(|t| t.size()[0] == width)
+        {
+            return;
+        }
         if let Some(frame) = p.frame(width, width * 9 / 16) {
             if let Some(tex) = &mut self.live.texture {
                 tex.set(frame, TextureOptions::LINEAR)
@@ -193,7 +206,7 @@ impl App {
             .show(ctx, |ui| {
                 if self.playing.is_empty() {
                     ui.horizontal(|ui| {
-                        ui.colored_label(M, "SportsHub");
+                        ui.colored_label(self.accent(), "SportsHub");
                         if !self.notice.is_empty() {
                             if ui.small_button("×").clicked() {
                                 self.notice.clear()
@@ -202,6 +215,27 @@ impl App {
                         } else {
                             ui.label("Live scores  /  Local time");
                         }
+                    });
+                    return;
+                }
+                if ui.available_width() < 580. {
+                    ui.horizontal(|ui| {
+                        if ui.button("Expand").clicked() {
+                            self.live.collapsed = false;
+                            self.live.tools.pip = false;
+                        }
+                        if ui
+                            .button(if self.paused { "Play" } else { "Pause" })
+                            .clicked()
+                        {
+                            if let Some(p) = &self.player {
+                                p.send(&["cycle", "pause"]);
+                            }
+                        }
+                        if ui.button("Stop").clicked() {
+                            self.stop_video();
+                        }
+                        ui.add(Label::new(&self.playing).truncate());
                     });
                     return;
                 }
@@ -215,6 +249,11 @@ impl App {
                         .corner_radius(26)
                         .inner_margin(10)
                         .show(ui, |ui| {
+                            ui.visuals_mut().override_text_color = Some(Color32::WHITE);
+                            ui.visuals_mut().widgets.inactive.weak_bg_fill =
+                                Color32::from_white_alpha(18);
+                            ui.visuals_mut().widgets.hovered.weak_bg_fill =
+                                Color32::from_white_alpha(40);
                             ui.set_width((w - 30.).max(100.));
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().interact_size.y = 30.;

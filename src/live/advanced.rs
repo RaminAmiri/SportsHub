@@ -278,6 +278,7 @@ impl App {
             ctx.show_viewport_immediate(
                 ViewportId::from_hash_of("sports-pip"),
                 ViewportBuilder::default()
+                    .with_icon(style::shared_icon())
                     .with_title("SportsHub · Picture in picture")
                     .with_inner_size([480., 270.])
                     .with_min_inner_size([240., 135.])
@@ -317,8 +318,18 @@ impl App {
         }
         if self.live.tools.controls {
             TopBottomPanel::bottom("advanced")
-                .frame(glass::glass())
+                .frame(glass::glass().fill(if self.live.collapsed{self.paper()}else{style::rgb(0x17171B)}))
                 .show(ctx, |ui| {
+                    ScrollArea::vertical().id_salt("stream-controls").max_height((ctx.screen_rect().height()*0.43).max(85.)).show(ui,|ui|{
+                    let mut choice=self.live.index;
+                    ui.horizontal_wrapped(|ui|{
+                    if ui.button("Close").clicked(){self.live.tools.controls=false;}
+                    ui.label("Source");
+                    ComboBox::from_id_salt("stream-menu").width(ui.available_width().min(260.)).selected_text(&self.playing).show_ui(ui,|ui|{
+                    for (i,c) in self.live.queue.iter().enumerate(){ui.selectable_value(&mut choice,i,&c.name);}
+                    });
+                    });
+                    if choice!=self.live.index{self.live.index=choice;self.live.retries=0;self.tune();}
                     if let Some(p) = &self.player {
                         ui.horizontal_wrapped(|ui| {
                             tracks(ui, p, "audio", "aid", "Audio");
@@ -358,6 +369,7 @@ impl App {
  ui.small("Space  Pause    M  Mute    F  Fullscreen    P  PiP    ← →  Seek    L  Live");
  });
                     }
+                });
                 });
         }
         if self.live.tools.picker {
