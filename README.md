@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.16.0
+
+In Matches, choose a date and drag a row sideways to browse its posters. Live now and Later today appear above the league rows when available. Click a poster to watch or see details. Hold or right-click for options. Open Standings beside a league name. Channels appears after IPTV setup.
+
 ## Version 0.15.0
 
 Open Settings → Sports & Leagues to choose what appears in Matches. Search 220 football competitions by name or country, filter by region or show only selected leagues. Select shown and Clear shown affect the filtered list. Changes save automatically. Restore defaults enables 12 football competitions and one competition for each of eight other sports.
