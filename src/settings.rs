@@ -221,7 +221,7 @@ impl App {
                     self.themes(ui);
                     divider(ui);
                     ui.strong("Window size");
-                    ui.weak("SportsHub remembers the last size you used outside fullscreen.");
+                    ui.weak("SportsHub remembers the size and position of your window.");
                     if ui.button("Restore default size").clicked() {
                         ui.ctx()
                             .send_viewport_cmd(ViewportCommand::Maximized(false));

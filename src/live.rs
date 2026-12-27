@@ -97,7 +97,11 @@ impl App {
     }
     pub(super) fn monitor(&mut self, ctx: &Context) {
         self.shortcuts(ctx);
-        if self.live.fullscreen && ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if self.live.fullscreen
+            && !self.live.tools.controls
+            && !self.live.tools.picker
+            && ctx.input(|i| i.key_pressed(Key::Escape))
+        {
             self.live.fullscreen = false;
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
         }

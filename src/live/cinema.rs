@@ -140,6 +140,15 @@ impl App {
     pub(crate) fn overlay(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let r = ui.max_rect();
+        if !self.live.fullscreen && !self.live.tools.controls && !self.live.tools.picker {
+            let left = if r.width() < 620. { 49. } else { 72. };
+            let header =
+                Rect::from_min_max(r.min + vec2(left, 6.), pos2(r.right() - 7., r.top() + 56.));
+            let drag = ui.interact(header, Id::new("playback-header"), Sense::click_and_drag());
+            if drag.drag_started_by(PointerButton::Primary) {
+                ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+            }
+        }
         let now = ctx.input(|i| i.time);
         if ctx.input(|i| {
             i.pointer.delta() != Vec2::ZERO || i.pointer.any_down() || !i.keys_down.is_empty()

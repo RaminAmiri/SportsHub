@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.20.0
+
+SportsHub saves the last regular window size and position on close. If the saved location is off-screen, Windows chooses a new position. Drag the title area beside the back button while watching in a window. Use the playback settings button to select a stream, audio or subtitles, adjust decoding, jump through the live buffer or add a Multiview stream. The overlay scrolls in short windows.
+
 ## Version 0.19.0
 
 Only live match posters respond to clicks. They open the best matching stream, the channel browser if there is no match, or IPTV setup if no source is configured. All posters retain their hover labels. Closing the app saves the last regular window size in profile/window.json.

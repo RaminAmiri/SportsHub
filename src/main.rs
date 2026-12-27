@@ -198,6 +198,8 @@ struct App {
     hide: bool,
     section: Section,
     window_size: Option<[f32; 2]>,
+    position: Option<[i32; 2]>,
+    restore_position: bool,
     player: Option<player::Player>,
     live: Live,
     account: String,
@@ -303,6 +305,11 @@ impl App {
             hide: p["hide"].as_bool().unwrap_or(false),
             section: Section::General,
             window_size: None,
+            position: serde_json::from_value(
+                read_json(dir().join("window.json"))["position"].clone(),
+            )
+            .ok(),
+            restore_position: true,
             player: None,
             live: Live::default(),
             account: String::new(),
@@ -351,6 +358,9 @@ impl App {
             if std::env::args().any(|a| a == "--cinema-test") {
                 app.channels[0].name = "SportsHub  •  Test broadcast".into();
                 app.play(0, &[]);
+                if std::env::args().any(|a| a == "--controls-test") {
+                    app.demo_controls();
+                }
                 return app;
             }
             app.play(0, &[]);
@@ -1280,10 +1290,22 @@ impl App {
 }
 
 #[cfg(windows)]
-fn round_window(ctx: &Context, frame: &eframe::Frame) {
+fn update_window(ctx: &Context, frame: &eframe::Frame, app: &mut App) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     #[link(name = "user32")]
     extern "system" {
+        fn MonitorFromRect(rect: *const [i32; 4], flags: u32) -> isize;
+        fn SetWindowPos(
+            hwnd: isize,
+            after: isize,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            flags: u32,
+        ) -> i32;
+        fn IsIconic(hwnd: isize) -> i32;
+        fn IsZoomed(hwnd: isize) -> i32;
         fn GetWindowRect(hwnd: isize, rect: *mut [i32; 4]) -> i32;
         fn SetWindowRgn(hwnd: isize, region: isize, redraw: i32) -> i32;
     }
@@ -1322,6 +1344,31 @@ fn round_window(ctx: &Context, frame: &eframe::Frame) {
         }
         let w = rect[2] - rect[0];
         let h = rect[3] - rect[1];
+        if diameter > 0
+            && IsIconic(hwnd) == 0
+            && IsZoomed(hwnd) == 0
+            && !app.live.fullscreen
+            && w > 0
+            && h > 0
+        {
+            if app.restore_position {
+                app.restore_position = false;
+                if let Some([x, y]) = app.position {
+                    // Keep a draggable part of the header on a connected display.
+                    let header = [
+                        x.saturating_add(70),
+                        y.saturating_add(6),
+                        x.saturating_add(w - 65),
+                        y.saturating_add(32),
+                    ];
+                    if MonitorFromRect(&header, 0) != 0 {
+                        SetWindowPos(hwnd, 0, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010);
+                        GetWindowRect(hwnd, &mut rect);
+                    }
+                }
+            }
+            app.position = Some([rect[0], rect[1]]);
+        }
         let key = Id::new("window-region");
         let state = (hwnd, w, h, diameter);
         if w <= 0 || h <= 0 || ctx.data(|d| d.get_temp(key)) == Some(state) {
@@ -1346,7 +1393,7 @@ fn round_window(ctx: &Context, frame: &eframe::Frame) {
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
         #[cfg(windows)]
-        round_window(ctx, frame);
+        update_window(ctx, frame, self);
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--cinema-test") {
             self.live.hud = None;
@@ -1533,13 +1580,16 @@ impl eframe::App for App {
             if let Some(size) = self.window_size {
                 let _ = storage::atomic(
                     &dir().join("window.json"),
-                    json!(size).to_string().as_bytes(),
+                    json!({"size":size,"position":self.position})
+                        .to_string()
+                        .as_bytes(),
                 );
             }
         }
     }
 }
 fn restored_size(value: Value) -> [f32; 2] {
+    let value = value.get("size").cloned().unwrap_or(value);
     serde_json::from_value::<[f32; 2]>(value)
         .ok()
         .filter(|[w, h]| (320.0..=32768.).contains(w) && (260.0..=32768.).contains(h))
@@ -1624,6 +1674,10 @@ mod logo_tests {
     #[test]
     fn remembers_valid_window_sizes() {
         assert_eq!(restored_size(json!([827., 524.])), [827., 524.]);
+        assert_eq!(
+            restored_size(json!({"size":[800,500],"position":[-900,40]})),
+            [800., 500.]
+        );
         for invalid in [
             Value::Null,
             json!([0, 0]),

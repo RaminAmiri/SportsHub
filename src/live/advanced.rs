@@ -14,8 +14,8 @@ pub(super) struct Controls {
     pub(super) pip: bool,
     pub(super) controls: bool,
     search: String,
-    picker: bool,
-    drag: Option<f64>,
+    pub(super) picker: bool,
+
     error: String,
 }
 fn tiles(rect: Rect, n: usize) -> Vec<Rect> {
@@ -61,7 +61,29 @@ fn tracks(ui: &mut Ui, p: &Player, kind: &str, key: &str, title: &str) {
             continue;
         }
         let id = get("id");
-        let label = format!("{}   {}  {}", id, get("lang"), get("title"));
+        let lang = get("lang");
+        let language = match lang.as_str() {
+            "eng" | "en" => "English",
+            "fra" | "fre" | "fr" => "French",
+            "spa" | "es" => "Spanish",
+            "deu" | "ger" | "de" => "German",
+            "ita" | "it" => "Italian",
+            "por" | "pt" => "Portuguese",
+            "ara" | "ar" => "Arabic",
+            "fas" | "per" | "fa" => "Persian",
+            "und" => "",
+            _ => &lang,
+        };
+        let name = get("title");
+        let label = if language.is_empty() && name.is_empty() {
+            format!("Track {id}")
+        } else if language.is_empty() {
+            name
+        } else if name.is_empty() || name.eq_ignore_ascii_case(language) {
+            language.to_owned()
+        } else {
+            format!("{language} · {name}")
+        };
         options.push((id, label));
     }
     let label = options
@@ -73,10 +95,11 @@ fn tracks(ui: &mut Ui, p: &Player, kind: &str, key: &str, title: &str) {
         } else {
             "Off"
         });
-    ui.label(title);
+    ui.strong(title);
     ui.add_enabled_ui(!options.is_empty(), |ui| {
         ComboBox::from_id_salt(key)
-            .width(115.)
+            .width(ui.available_width().max(60.))
+            .truncate()
             .selected_text(label)
             .show_ui(ui, |ui| {
                 if ui.selectable_label(selected == "no", "Off").clicked() {
@@ -124,6 +147,7 @@ impl App {
             || self.show_channels
             || self.show_table
             || self.profile.is_some()
+            || self.live.tools.controls
             || self.live.tools.picker
             || ctx.wants_keyboard_input()
         {
@@ -318,60 +342,150 @@ impl App {
             }
         }
         if self.live.tools.controls {
-            TopBottomPanel::bottom("advanced")
-                .frame(glass::glass().fill(if self.live.collapsed{self.paper()}else{style::rgb(0x17171B)}))
+            let w = (ctx.screen_rect().width() - 72.).min(456.);
+            let modal = Modal::new(Id::new("playback-controls"))
+                .backdrop_color(Color32::from_black_alpha(85))
+                .frame(
+                    Frame::NONE
+                        .fill(style::rgb(0x17191e))
+                        .corner_radius(16)
+                        .stroke(Stroke::new(1_f32, Color32::from_white_alpha(32)))
+                        .inner_margin(18),
+                )
                 .show(ctx, |ui| {
-                    ScrollArea::vertical().id_salt("stream-controls").max_height((ctx.screen_rect().height()*0.43).max(85.)).show(ui,|ui|{
-                    let mut choice=self.live.index;
-                    ui.horizontal_wrapped(|ui|{
-                    if ui.button("Close").clicked(){self.live.tools.controls=false;}
-                    ui.label("Source");
-                    ComboBox::from_id_salt("stream-menu").width(ui.available_width().min(260.)).selected_text(&self.playing).show_ui(ui,|ui|{
-                    for (i,c) in self.live.queue.iter().enumerate(){ui.selectable_value(&mut choice,i,&c.name);}
-                    });
-                    });
-                    if choice!=self.live.index{self.live.index=choice;self.live.retries=0;self.tune();}
-                    if let Some(p) = &self.player {
-                        ui.horizontal_wrapped(|ui| {
-                            tracks(ui, p, "audio", "aid", "Audio");
-                            tracks(ui, p, "sub", "sid", "Subtitles");
-                            let mut hw = p.property("hwdec").as_deref() != Some("no");
-                            if ui.checkbox(&mut hw, "Hardware decoding").changed() {
-                                p.send(&["set", "hwdec", if hw { "auto-copy" } else { "no" }]);
-                            }
-                            ui.small(
-                                p.property("hwdec-current")
-                                    .filter(|v| v != "no")
-                                    .unwrap_or_else(|| "Software".into()),
-                            );
+                    ui.set_width(w);
+                    ui.spacing_mut().item_spacing = vec2(12., 8.);
+                    ui.spacing_mut().button_padding = vec2(11., 7.);
+                    ui.horizontal(|ui| {
+                        ui.heading("Playback");
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui
-                                .add_enabled(
-                                    self.live.tools.extra.len() < 3,
-                                    Button::new("+ Multiview"),
-                                )
+                                .button(RichText::new("×").size(18.))
+                                .on_hover_text("Close · Esc")
                                 .clicked()
                             {
-                                self.live.tools.picker = true;
-                                self.live.tools.search.clear();
+                                self.live.tools.controls = false;
                             }
                         });
-                        ui.horizontal_wrapped(|ui| {
- if let (Some((start,end)),Some(mut now))=(p.range(),p.seconds()){
- if ui.button("−10s").clicked(){p.seek(now-10.);}
- now=self.live.tools.drag.unwrap_or(now);
- ui.spacing_mut().slider_width=(ui.available_width()*0.25).clamp(100.,320.);
- let slider=ui.add(Slider::new(&mut now,start..=end).show_value(false));
- self.live.tools.drag=slider.dragged().then_some(now);
- if slider.drag_stopped() || slider.clicked() || (slider.has_focus() && slider.changed() && !slider.dragged()){p.seek(now);}
- if ui.button("+10s").clicked(){p.seek(now+10.);}
- if ui.button("Go live").clicked(){go_live(p)}
- ui.small(format!("{:.0}s buffered  ·  {:.0}s from edge",end-start,(end-now).max(0.)));
- }else{self.live.tools.drag=None;ui.small("Waiting for a seekable buffer");}
- ui.small("Space  Pause    M  Mute    F  Fullscreen    P  PiP    ← →  Seek    L  Live");
- });
-                    }
+                    });
+                    ui.separator();
+                    ScrollArea::vertical()
+                        .id_salt("playback-options")
+                        .min_scrolled_height((ctx.screen_rect().height() - 136.).clamp(100., 416.))
+                        .max_height((ctx.screen_rect().height() - 136.).clamp(100., 520.))
+                        .scroll_bar_visibility(
+                            eframe::egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
+                        )
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.set_width(w - 12.);
+                            let mut choice = self.live.index;
+                            ui.strong("Stream source");
+                            ComboBox::from_id_salt("stream-menu")
+                                .width(ui.available_width())
+                                .truncate()
+                                .selected_text(&self.playing)
+                                .height(176.)
+                                .show_ui(ui, |ui| {
+                                    ui.set_max_width(w - 36.);
+                                    ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
+                                    for (i, c) in self.live.queue.iter().enumerate() {
+                                        ui.selectable_value(&mut choice, i, &c.name);
+                                    }
+                                })
+                                .response
+                                .on_hover_text(&self.playing);
+                            if choice != self.live.index {
+                                self.live.index = choice;
+                                self.live.retries = 0;
+                                self.tune();
+                            }
+                            if let Some(p) = &self.player {
+                                ui.add_space(4.);
+                                ui.columns(2, |cols| {
+                                    tracks(&mut cols[0], p, "audio", "aid", "Audio");
+                                    tracks(&mut cols[1], p, "sub", "sid", "Subtitles");
+                                });
+                                ui.add_space(5.);
+                                ui.separator();
+                                let mut hw = p.property("hwdec").as_deref() != Some("no");
+                                ui.horizontal_wrapped(|ui| {
+                                    if ui.checkbox(&mut hw, "Hardware decoding").changed() {
+                                        p.send(&[
+                                            "set",
+                                            "hwdec",
+                                            if hw { "auto-copy" } else { "no" },
+                                        ]);
+                                    }
+                                    let mode = p
+                                        .property("hwdec-current")
+                                        .filter(|v| v != "no")
+                                        .unwrap_or_else(|| "Software".into());
+                                    ui.weak(mode);
+                                });
+                                if let (Some((start, end)), Some(now)) = (p.range(), p.seconds()) {
+                                    ui.separator();
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.strong("Live buffer");
+                                        ui.weak(format!("{:.0}s behind live", (end - now).max(0.)));
+                                    });
+                                    ui.horizontal_wrapped(|ui| {
+                                        if ui.button("−10 s").clicked() {
+                                            p.seek((now - 10.).max(start));
+                                        }
+                                        if ui.button("+10 s").clicked() {
+                                            p.seek((now + 10.).min(end));
+                                        }
+                                        if ui.button("Go live").clicked() {
+                                            go_live(p);
+                                        }
+                                    });
+                                }
+                                ui.separator();
+                                ui.horizontal(|ui| {
+                                    ui.strong("Multiview");
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui
+                                            .add_enabled(
+                                                self.live.tools.extra.len() < 3,
+                                                Button::new(
+                                                    RichText::new("+ Add stream")
+                                                        .color(self.base()),
+                                                )
+                                                .fill(self.accent()),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.live.tools.controls = false;
+                                            self.live.tools.picker = true;
+                                            self.live.tools.search.clear();
+                                        }
+                                    });
+                                });
+                                ui.collapsing("Keyboard shortcuts", |ui| {
+                                    for (key, action) in [
+                                        ("Space", "Play / pause"),
+                                        ("M", "Mute"),
+                                        ("F", "Fullscreen"),
+                                        ("P", "Picture in picture"),
+                                        ("←   →", "Seek"),
+                                        ("L", "Go live"),
+                                    ] {
+                                        ui.horizontal(|ui| {
+                                            ui.add_sized(
+                                                [68., 22.],
+                                                Label::new(RichText::new(key).color(self.accent())),
+                                            );
+                                            ui.label(action);
+                                        });
+                                    }
+                                });
+                            }
+                        });
                 });
-                });
+            if modal.should_close() {
+                self.live.tools.controls = false;
+            }
         }
         if self.live.tools.picker {
             let mut choice = None;
@@ -413,6 +527,10 @@ impl App {
                 self.add_tile(c);
             }
         }
+    }
+    #[cfg(debug_assertions)]
+    pub(crate) fn demo_controls(&mut self) {
+        self.live.tools.controls = true;
     }
     #[cfg(debug_assertions)]
     pub(crate) fn demo_pip(&mut self, ctx: &Context) {
