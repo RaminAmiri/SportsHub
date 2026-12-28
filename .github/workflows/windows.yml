@@ -23,6 +23,8 @@ jobs:
         run: |
           Update-MpSignature -ErrorAction Stop
           ./installer/scan.ps1 -Path $env:GITHUB_WORKSPACE
+      - name: Test installer safety checks with inert samples
+        run: ./installer/test-content.ps1
       - name: Prepare pinned Windows build inputs
         run: ./installer/prepare.ps1
       - name: Fetch locked dependencies and compile offline
@@ -34,11 +36,13 @@ jobs:
           cargo build --release --frozen
           if ($LASTEXITCODE) { throw "Release compilation failed" }
       - name: Scan binaries before running tests
+        id: scan
         run: |
           ./installer/scan.ps1 -Path "$env:GITHUB_WORKSPACE/target"
           ./installer/scan.ps1 -Path "$env:RUNNER_TEMP/payload"
           $exe = 'target/release/SportsHub-Rust.exe'
           $hash = (Get-FileHash $exe -ErrorAction Stop).Hash
+          "sha256=$hash" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
           "Executable SHA-256 $hash" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           Copy-Item $exe "$env:RUNNER_TEMP/payload/SportsHub.exe" -ErrorAction Stop
       - name: Run tests
@@ -55,6 +59,8 @@ jobs:
           }
       - name: Package, inspect and scan MSI
         if: steps.review.outputs.package == 'yes'
+        env:
+          SCANNED_EXE_HASH: ${{ steps.scan.outputs.sha256 }}
         run: ./installer/verify-package.ps1
       - name: Save reviewed Windows installer
         if: steps.review.outputs.package == 'yes'
