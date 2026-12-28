@@ -453,6 +453,13 @@ impl App {
             }
             app.page = Page::Settings;
         }
+        #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--toolbar-test") {
+            app.source = Source {
+                m3u: "preview.m3u".into(),
+                ..Default::default()
+            };
+        }
         app.request_scores(false);
         app.sources();
         app
@@ -1040,38 +1047,6 @@ impl App {
         }
         hit.on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(g.title());
-    }
-    fn filters(&mut self, ui: &mut Ui) {
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_sized(Vec2::splat(ui.spacing().interact_size.y), Button::new("‹"))
-                .clicked()
-            {
-                self.date -= Days::days(1);
-                self.refresh()
-            }
-            ui.strong(self.date.format("%a, %d %b").to_string());
-            if ui
-                .add_sized(Vec2::splat(ui.spacing().interact_size.y), Button::new("›"))
-                .clicked()
-            {
-                self.date += Days::days(1);
-                self.refresh()
-            }
-            if self.date != today() && ui.button("Today").clicked() {
-                self.date = today();
-                self.refresh()
-            }
-            if self.source.configured() && ui.button("Channels").clicked() {
-                self.search.clear();
-                self.show_channels = true;
-            }
-            if self.busy {
-                ui.spinner();
-            } else if self.status.contains("unavailable") {
-                ui.weak("!").on_hover_text(&self.status);
-            }
-        });
     }
     fn shelf(&mut self, ui: &mut Ui, name: &str, league: Option<usize>, row: Vec<&Game>) {
         if row.is_empty() {
