@@ -4,7 +4,7 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
-## Version 0.32.0
+## Version 0.33.0
 
 Settings now uses shared control heights and label columns. Buffer duration, program guide actions and automatic refresh align across pages. Related buttons and theme cards share consistent widths. Narrow layouts wrap controls when space is limited.
 
@@ -86,4 +86,4 @@ The Rust interface uses egui and eframe. The separately packaged external libmpv
 
 ### Channel browser
 
-Channels opens in playlist order. Search by channel, provider category or current program. All categories lists your provider's groups, including any country groups they supply. Sports uses keywords, On now requires a current guide listing, and A–Z sorts the filtered channels by name. Quality badges reflect playlist names. Reset returns to playlist order.
+Channels opens in playlist order. Combine country, provider category and Sports filters or search by name and current program. Countries are inferred from channel prefixes and group labels. A dash means unknown. Quality labels are hidden in the browser. Original stream names and playback links are preserved.

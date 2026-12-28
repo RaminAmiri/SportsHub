@@ -6,12 +6,61 @@ pub(super) struct Browser {
     category: Option<String>,
     group_query: String,
     sports: bool,
-    now: bool,
-    alphabetical: bool,
+    selected_country: Option<String>,
+    countries: Vec<String>,
+    country_query: String,
+    origin: Vec<&'static str>,
     groups: Vec<String>,
     results: Vec<usize>,
     dirty: bool,
     revision: u64,
+}
+fn filter_menu(
+    ui: &mut Ui,
+    title: &str,
+    selected: &mut Option<String>,
+    search: &mut String,
+    items: &[String],
+    width: f32,
+) {
+    ComboBox::from_id_salt(title)
+        .width(width)
+        .height(320.)
+        .truncate()
+        .selected_text(selected.as_deref().unwrap_or(title))
+        .show_ui(ui, |ui| {
+            ui.set_width(width - 14.);
+            ui.add(
+                TextEdit::singleline(search)
+                    .hint_text("Search")
+                    .desired_width(f32::INFINITY),
+            );
+            if ui.selectable_label(selected.is_none(), title).clicked() {
+                *selected = None;
+                search.clear();
+                ui.close_menu();
+            }
+            let q = search.trim().to_lowercase();
+            for item in items {
+                if !q.is_empty() && !item.to_lowercase().contains(&q) {
+                    continue;
+                }
+                if ui
+                    .add(
+                        Button::new(item)
+                            .selected(selected.as_ref() == Some(item))
+                            .truncate()
+                            .frame(false),
+                    )
+                    .on_hover_text(item)
+                    .clicked()
+                {
+                    *selected = Some(item.clone());
+                    search.clear();
+                    ui.close_menu();
+                }
+            }
+        });
 }
 fn group(c: &Channel) -> &str {
     let name = c.group.trim();
@@ -25,16 +74,16 @@ fn matches_filter(
     c: &Channel,
     category: Option<&str>,
     sports: bool,
-    now: bool,
+    origin: &str,
     terms: &[&str],
 ) -> bool {
-    if category.is_some_and(|g| g != group(c)) || now && c.now.trim().is_empty() {
+    if category.is_some_and(|g| g != group(c)) {
         return false;
     }
     if !sports && terms.is_empty() {
         return true;
     }
-    let label = format!("{} {} {}", c.name, group(c), c.now).to_lowercase();
+    let label = format!("{} {} {} {}", c.name, group(c), c.now, origin).to_lowercase();
     if sports
         && !label.split(|c: char| !c.is_alphanumeric()).any(|word| {
             matches!(
@@ -84,10 +133,31 @@ impl Browser {
     }
     pub(super) fn invalidate(&mut self) {
         self.groups.clear();
+        self.origin.clear();
+        self.dirty = true;
+    }
+    pub(super) fn guide_changed(&mut self) {
         self.dirty = true;
     }
     fn update(&mut self, channels: &[Channel]) {
         if self.groups.is_empty() && !channels.is_empty() {
+            self.origin = channels.iter().map(country).collect();
+            self.countries = self
+                .origin
+                .iter()
+                .copied()
+                .collect::<HashSet<_>>()
+                .into_iter()
+                .map(String::from)
+                .collect();
+            self.countries.sort();
+            if self
+                .selected_country
+                .as_ref()
+                .is_some_and(|g| !self.countries.contains(g))
+            {
+                self.selected_country = None;
+            }
             self.groups = channels
                 .iter()
                 .map(group)
@@ -115,67 +185,46 @@ impl Browser {
             channels
                 .iter()
                 .enumerate()
-                .filter(|(_, c)| {
-                    matches_filter(c, self.category.as_deref(), self.sports, self.now, &terms)
+                .filter(|(i, c)| {
+                    self.selected_country
+                        .as_deref()
+                        .is_none_or(|g| g == self.origin[*i])
+                        && matches_filter(
+                            c,
+                            self.category.as_deref(),
+                            self.sports,
+                            self.origin[*i],
+                            &terms,
+                        )
                 })
                 .map(|(i, _)| i),
         );
-        if self.alphabetical {
-            self.results
-                .sort_by_cached_key(|&i| channels[i].name.to_lowercase());
-        }
         self.dirty = false;
     }
     fn filters(&mut self, ui: &mut Ui) {
         let before = (
             self.category.clone(),
-            self.now,
+            self.selected_country.clone(),
             self.sports,
-            self.alphabetical,
         );
+        let width = ((ui.available_width() - 10.) / 2.).clamp(115., 205.);
         ui.horizontal_wrapped(|ui| {
-            let width = (ui.available_width() - 8.).clamp(115., 205.);
-            let combo = ComboBox::from_id_salt("groups")
-                .width(width)
-                .height(320.)
-                .truncate()
-                .selected_text(self.category.as_deref().unwrap_or("All categories"));
-            combo.show_ui(ui, |ui| {
-                ui.set_width(width - 14.);
-                ui.add(
-                    TextEdit::singleline(&mut self.group_query)
-                        .hint_text("Find category")
-                        .desired_width(f32::INFINITY),
-                );
-                if ui
-                    .selectable_label(self.category.is_none(), "All categories")
-                    .clicked()
-                {
-                    self.category = None;
-                    self.group_query.clear();
-                    ui.close_menu();
-                }
-                let query = self.group_query.trim().to_lowercase();
-                for name in &self.groups {
-                    if !query.is_empty() && !name.to_lowercase().contains(&query) {
-                        continue;
-                    }
-                    if ui
-                        .add(
-                            Button::new(name)
-                                .selected(self.category.as_ref() == Some(name))
-                                .truncate()
-                                .frame(false),
-                        )
-                        .on_hover_text(name)
-                        .clicked()
-                    {
-                        self.category = Some(name.clone());
-                        self.group_query.clear();
-                        ui.close_menu();
-                    }
-                }
-            });
+            filter_menu(
+                ui,
+                "All countries",
+                &mut self.selected_country,
+                &mut self.country_query,
+                &self.countries,
+                width,
+            );
+            filter_menu(
+                ui,
+                "All categories",
+                &mut self.category,
+                &mut self.group_query,
+                &self.groups,
+                width,
+            );
             if ui
                 .selectable_label(self.sports, "Sports")
                 .on_hover_text("Match sports keywords in names, categories and programs")
@@ -183,23 +232,8 @@ impl Browser {
             {
                 self.sports = !self.sports;
             }
-            if ui
-                .selectable_label(self.now, "On now")
-                .on_hover_text("Only channels with a current guide listing")
-                .clicked()
-            {
-                self.now = !self.now;
-            }
-            if ui
-                .selectable_label(self.alphabetical, "A–Z")
-                .on_hover_text("Sort by channel name")
-                .clicked()
-            {
-                self.alphabetical = !self.alphabetical;
-            }
             if (self.sports
-                || self.now
-                || self.alphabetical
+                || self.selected_country.is_some()
                 || self.category.is_some()
                 || !self.query.is_empty())
                 && ui.link("Reset").clicked()
@@ -211,9 +245,8 @@ impl Browser {
         self.dirty |= before
             != (
                 self.category.clone(),
-                self.now,
+                self.selected_country.clone(),
                 self.sports,
-                self.alphabetical,
             );
     }
     pub(super) fn show(
@@ -244,7 +277,7 @@ impl Browser {
             .add(
                 TextEdit::singleline(&mut self.query)
                     .margin(style::FIELD_MARGIN)
-                    .hint_text("Search channels, categories and programs")
+                    .hint_text("Search channels, countries and programs")
                     .desired_width(f32::INFINITY),
             )
             .changed();
@@ -315,71 +348,51 @@ impl Browser {
                             Stroke::NONE,
                         ));
                         let x = r.left() + 48.;
-                        let tag = variant(&c.name).1;
-                        let mut right = r.right() - 9.;
-                        if tag != "Auto" {
-                            let badge =
-                                Rect::from_center_size(pos2(right - 20., center.y), vec2(40., 21.));
-                            p.rect_filled(badge, 5, accent.gamma_multiply(0.10));
-                            p.text(
-                                badge.center(),
-                                Align2::CENTER_CENTER,
-                                tag,
-                                FontId::proportional(11.),
-                                accent,
-                            );
-                            right -= 50.;
-                        }
-                        let has_program = !c.now.trim().is_empty();
-                        if !compact {
-                            right = r.right() - 59.;
-                            let width = (r.width() * 0.27).min(206.);
-                            line(
-                                p,
-                                pos2(right - width, center.y),
-                                group(c),
-                                width,
-                                13.,
-                                Color32::from_gray(172),
-                            );
-                            right -= width + 10.;
-                        }
-                        let subtitle = if has_program {
-                            c.now.as_str()
-                        } else if compact {
-                            group(c)
+                        let origin = self.origin[i];
+                        let country = match origin {
+                            "Unknown" => "—",
+                            "United Kingdom" if compact => "UK",
+                            "United States" if compact => "USA",
+                            "United Arab Emirates" if compact => "UAE",
+                            _ => origin,
+                        };
+                        let name = channel_label(c);
+                        let width = r.right() - x - 6.;
+                        let has = !c.now.trim().is_empty();
+                        let y = if has { center.y - 10. } else { center.y };
+                        let column = if compact {
+                            (width * 0.34).min(119.)
                         } else {
-                            ""
+                            155.
                         };
                         line(
                             p,
-                            pos2(
-                                x,
-                                if subtitle.is_empty() {
-                                    center.y
-                                } else {
-                                    center.y - 10.
-                                },
-                            ),
-                            &c.name,
-                            right - x,
-                            15.,
-                            Color32::WHITE,
+                            pos2(x, y),
+                            country,
+                            column - 10.,
+                            13.,
+                            Color32::from_gray(183),
                         );
                         line(
                             p,
-                            pos2(x, center.y + 10.),
-                            subtitle,
-                            right - x,
-                            13.,
-                            if has_program {
-                                accent
-                            } else {
-                                Color32::from_gray(168)
-                            },
+                            pos2(x + column, y),
+                            &name,
+                            width - column,
+                            15.,
+                            Color32::WHITE,
                         );
+                        if has {
+                            line(
+                                p,
+                                pos2(x + column, center.y + 10.),
+                                &c.now,
+                                width - column,
+                                13.,
+                                accent,
+                            );
+                        }
                         if hit
-                            .on_hover_text(format!("{}\n{}  {}", c.name, group(c), c.now))
+                            .on_hover_text(format!("{origin} · {name}\n{}", c.now))
                             .clicked()
                         {
                             chosen = Some(i);
@@ -449,17 +462,164 @@ fn channel_filters_keep_playback_indices() {
     let mut b = Browser {
         category: Some("Canada".into()),
         sports: true,
-        now: true,
-        alphabetical: true,
+        selected_country: Some("Canada".into()),
         query: "hockey ca".into(),
         ..Default::default()
     };
     b.update(&channels);
-    assert_eq!(b.results, [3, 0]);
+    assert_eq!(b.results, [0, 3]);
     b.invalidate();
     b.update(&channels[..1]);
     assert_eq!(b.results, [0]);
     b.reset();
     b.update(&channels);
     assert_eq!(b.results, [0, 1, 2, 3]);
+}
+
+// English names and country codes from Windows RegionInfo.
+fn region(label: &str, category: bool) -> Option<&'static str> {
+    static MAP: std::sync::OnceLock<HashMap<String, &'static str>> = std::sync::OnceLock::new();
+    let map = MAP.get_or_init(|| {
+        let mut map = HashMap::new();
+        for row in include_str!("regions.txt").lines() {
+            let mut fields = row.split('|');
+            let (Some(code), Some(long), Some(name)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            map.insert(code.to_string(), name);
+            if !matches!(
+                long,
+                "AND" | "ARE" | "CAN" | "ALL" | "RAW" | "NEW" | "USA" | "TOP" | "TVS"
+            ) {
+                map.insert(long.to_string(), name);
+            }
+            map.insert(name.to_uppercase(), name);
+        }
+        for (key, name) in [
+            ("UK", "United Kingdom"),
+            ("USA", "United States"),
+            ("CAN", "Canada"),
+            ("UAE", "United Arab Emirates"),
+            ("KSA", "Saudi Arabia"),
+            ("ARABIC", "Arabic"),
+            ("MENA", "MENA"),
+            ("TURKEY", "Turkey"),
+        ] {
+            map.insert(key.into(), name);
+        }
+        map
+    });
+    let upper = label
+        .trim_matches(|c: char| c.is_whitespace() || "#*[]()|:".contains(c))
+        .to_uppercase();
+    let first = upper.split([':', '|', ']', '•', '-']).next()?.trim();
+    if !category && first == upper {
+        return None;
+    }
+    if first == "AR" && (upper.contains("BEIN") || upper.contains("ARAB")) {
+        return Some("Arabic");
+    }
+    if let Some(&name) = map.get(first) {
+        return Some(name);
+    }
+    if category {
+        let mut parts = first.split_whitespace();
+        let code = parts.next()?;
+        if code.len() == 2 || matches!(code, "USA" | "UAE" | "KSA") {
+            return map.get(code).copied();
+        }
+    }
+    None
+}
+fn country(c: &Channel) -> &'static str {
+    region(&c.name, false)
+        .or_else(|| region(&c.group, true))
+        .unwrap_or("Unknown")
+}
+fn quality_token(token: &str) -> bool {
+    matches!(
+        token
+            .trim_matches(|x: char| !x.is_alphanumeric())
+            .to_ascii_uppercase()
+            .as_str(),
+        "4K" | "8K"
+            | "SD"
+            | "HD"
+            | "UHD"
+            | "FHD"
+            | "LQ"
+            | "HQ"
+            | "RAW"
+            | "HEVC"
+            | "H265"
+            | "H264"
+            | "1080P"
+            | "720P"
+            | "2160P"
+            | "3840P"
+            | "480P"
+            | "ᴿᴬᵂ"
+            | "ʳᵃʷ"
+            | "ᴴᴰ"
+            | "ᵁᴴᴰ"
+            | "³⁸⁴⁰ᵖ"
+            | "ʰᵉᵛᶜ"
+    )
+}
+fn channel_label(c: &Channel) -> String {
+    let mut name = c.name.trim();
+    for _ in 0..3 {
+        let Some((prefix, tail)) = name.split_once([':', '|', ']']) else {
+            break;
+        };
+        if tail.trim().is_empty() || (!quality_token(prefix) && region(name, false).is_none()) {
+            break;
+        }
+        name = tail.trim();
+    }
+    let mut parts: Vec<_> = name.split_whitespace().collect();
+    while parts.len() > 1
+        && parts
+            .last()
+            .is_some_and(|t| quality_token(t) || matches!(*t, "□" | "|" | "-" | "•"))
+    {
+        parts.pop();
+    }
+    parts.join(" ").replace('⚽', "O")
+}
+
+#[test]
+fn country_and_name() {
+    for (name, group, expected, label) in [
+        (
+            "8K: beIN SP⚽RTS 1 ENGLISH SD",
+            "AR| BEIN SPORTS",
+            "Arabic",
+            "beIN SPORTS 1 ENGLISH",
+        ),
+        (
+            "UK: Sky Sports FHD",
+            "Sports",
+            "United Kingdom",
+            "Sky Sports",
+        ),
+        (
+            "4K: ELEVEN SPORTS 1 ᵁᴴᴰ ³⁸⁴⁰ᵖ",
+            "4K| UHD",
+            "Unknown",
+            "ELEVEN SPORTS 1",
+        ),
+        ("TSN 1 UHD", "CA | Sports", "Canada", "TSN 1"),
+        ("BBC One", "United Kingdom", "United Kingdom", "BBC One"),
+    ] {
+        let c = Channel {
+            name: name.into(),
+            group: group.into(),
+            ..Default::default()
+        };
+        assert_eq!(country(&c), expected);
+        assert_eq!(channel_label(&c), label);
+    }
 }

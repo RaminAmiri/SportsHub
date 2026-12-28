@@ -792,7 +792,7 @@ impl App {
         }
         if self.guide_tick.elapsed().as_secs() >= 15 {
             advance(&mut self.channels, Local::now().timestamp());
-            self.browser.invalidate();
+            self.browser.guide_changed();
             self.guide_tick = Instant::now();
         }
         if self.refresh_minutes > 0
