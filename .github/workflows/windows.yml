@@ -1,0 +1,68 @@
+name: SportsHub Windows verification
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Check Defender and scan source
+        run: |
+          Update-MpSignature -ErrorAction Stop
+          ./installer/scan.ps1 -Path $env:GITHUB_WORKSPACE
+      - name: Prepare pinned Windows build inputs
+        run: ./installer/prepare.ps1
+      - name: Fetch locked dependencies and compile offline
+        run: |
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { throw "Locked dependency download failed" }
+          cargo test --frozen --no-run
+          if ($LASTEXITCODE) { throw "Test compilation failed" }
+          cargo build --release --frozen
+          if ($LASTEXITCODE) { throw "Release compilation failed" }
+      - name: Scan binaries before running tests
+        run: |
+          ./installer/scan.ps1 -Path "$env:GITHUB_WORKSPACE/target"
+          ./installer/scan.ps1 -Path "$env:RUNNER_TEMP/payload"
+          $exe = 'target/release/SportsHub-Rust.exe'
+          $hash = (Get-FileHash $exe -ErrorAction Stop).Hash
+          "Executable SHA-256 $hash" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          Copy-Item $exe "$env:RUNNER_TEMP/payload/SportsHub.exe" -ErrorAction Stop
+      - name: Run tests
+        run: cargo test --frozen
+      - name: Check independent review before packaging
+        id: review
+        env:
+          APPROVED: ${{ vars.REVIEWED_SPORTSHUB_COMMIT }}
+        run: |
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:APPROVED -ceq $env:GITHUB_SHA) {
+            'package=yes' | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            'Verification only. Packaging requires independent review of this exact commit and a manual run.' | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+      - name: Package, inspect and scan MSI
+        if: steps.review.outputs.package == 'yes'
+        run: ./installer/verify-package.ps1
+      - name: Save reviewed Windows installer
+        if: steps.review.outputs.package == 'yes'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: SportsHub-Windows-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/installer/*.msi
+            ${{ runner.temp }}/installer/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
