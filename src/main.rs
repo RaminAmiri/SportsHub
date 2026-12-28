@@ -1155,12 +1155,20 @@ impl App {
                 g.status = "2nd • 04:32".into();
             }
         }
+        #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--later-test") {
+            games.retain(|g| g.state == 0);
+        }
+        #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--final-test") {
+            games.retain(|g| g.state == 2);
+        }
         ScrollArea::vertical()
             .id_salt(("feed", date, &self.selection.order))
             .auto_shrink(false)
             .show(ui, |ui| {
                 if date == now {
-                    self.live_banner(ui, &games);
+                    self.match_banner(ui, &games);
                 }
                 if games.is_empty() && !self.busy {
                     ui.label(if self.status.contains("unavailable") {

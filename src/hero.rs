@@ -8,9 +8,28 @@ pub(super) struct Carousel {
     grab: f32,
     order: Vec<&'static str>,
     count: usize,
+    phase: i32,
     motion: Option<(f64, f32)>,
     textures: Vec<(Background, TextureHandle)>,
     pub(super) missing: Option<Instant>,
+}
+
+// Home has already filtered by local day and user preferences.
+fn featured_games(games: &[Game]) -> Vec<&Game> {
+    let state = if games.iter().any(|g| g.state == 1) {
+        1
+    } else if games.iter().any(|g| g.state == 0) {
+        0
+    } else {
+        2
+    };
+    let mut selected: Vec<_> = games.iter().filter(|g| g.state == state).collect();
+    if state == 2 {
+        // Feeds supply scheduled start times, but no consistent end timestamp.
+        selected.sort_by_key(|g| std::cmp::Reverse(g.start));
+        selected.truncate(5);
+    }
+    selected
 }
 
 // Fractional slots keep adjoining cards a fixed distance apart through wraparound.
@@ -169,22 +188,26 @@ impl App {
     }
 }
 impl App {
-    pub(super) fn live_banner(&mut self, ui: &mut Ui, games: &[Game]) {
-        let live: Vec<_> = games.iter().filter(|g| g.state == 1).collect();
-        if live.is_empty() {
+    pub(super) fn match_banner(&mut self, ui: &mut Ui, games: &[Game]) {
+        let featured = featured_games(games);
+        let Some(first) = featured.first() else {
             self.hero.active = None;
             self.hero.motion = None;
             return;
-        }
-        let count = live.len();
-        if self.hero.order != self.selection.order || self.hero.count != count {
+        };
+        let count = featured.len();
+        if self.hero.order != self.selection.order
+            || self.hero.phase != first.state
+            || self.hero.count != count
+        {
             self.hero.order.clone_from(&self.selection.order);
+            self.hero.phase = first.state;
             self.hero.count = count;
             self.hero.active = None;
             self.hero.motion = None;
         }
         let time = ui.input(|i| i.time);
-        let mut index = live
+        let mut index = featured
             .iter()
             .position(|g| {
                 self.hero
@@ -193,7 +216,7 @@ impl App {
                     .is_some_and(|(l, id)| g.l == *l && g.id == *id)
             })
             .unwrap_or_else(|| {
-                self.hero.active = Some((live[0].l, live[0].id.clone()));
+                self.hero.active = Some((featured[0].l, featured[0].id.clone()));
                 self.hero.since = time;
                 self.hero.paused = None;
                 self.hero.motion = None;
@@ -247,7 +270,7 @@ impl App {
                     let whole = self.hero.grab.trunc() as i32;
                     self.hero.grab -= whole as f32;
                     index = neighbor(index, -whole, count);
-                    self.hero.active = Some((live[index].l, live[index].id.clone()));
+                    self.hero.active = Some((featured[index].l, featured[index].id.clone()));
                 }
                 offset = self.hero.grab;
                 self.hero.since = time;
@@ -278,7 +301,7 @@ impl App {
             }
             if step != 0 {
                 index = neighbor(index, step, count);
-                self.hero.active = Some((live[index].l, live[index].id.clone()));
+                self.hero.active = Some((featured[index].l, featured[index].id.clone()));
                 self.hero.since = time;
                 offset += step as f32;
                 self.hero.motion = Some((time, offset));
@@ -306,7 +329,7 @@ impl App {
             if !card.intersects(r) {
                 continue;
             }
-            let g = live[neighbor(index, n, count)];
+            let g = featured[neighbor(index, n, count)];
             let depth = slot.abs().min(1.);
             let focused = n == hover && engaged && !hit.dragged();
             let lift = ui.ctx().animate_bool_with_time(
@@ -375,16 +398,21 @@ impl App {
                 ui.ctx().request_repaint_after(Duration::from_millis(120));
             }
         }
-        if hit.clicked()
+        if featured[index].state == 1
+            && hit.clicked()
             && self.hero.motion.is_none()
             && pointer.is_some_and(|pos| center.contains(pos))
         {
-            self.watch_game(live[index]);
+            self.watch_game(featured[index]);
         }
         let cursor = if hit.dragged() {
             CursorIcon::Grabbing
-        } else {
+        } else if hover != 0 || featured[index].state == 1 {
             CursorIcon::PointingHand
+        } else if count > 1 {
+            CursorIcon::Grab
+        } else {
+            CursorIcon::Default
         };
         hit.on_hover_cursor(cursor);
     }
@@ -426,7 +454,9 @@ impl App {
                 w - 10.,
                 Color32::LIGHT_GRAY,
             );
-            let score = if self.hide || g.a.score.is_empty() || g.b.score.is_empty() {
+            let score = if g.state == 0 {
+                g.score(false)
+            } else if self.hide || g.a.score.is_empty() || g.b.score.is_empty() {
                 "VS".into()
             } else {
                 g.score(false)
@@ -467,16 +497,37 @@ impl App {
         };
         let x = r.left() + if small { 13. } else { 22. };
         let pill = Rect::from_center_size(pos2(x + 27., top.y), vec2(54., 22.));
-        p.rect_filled(pill, 11, style::rgb(0xc62f43));
-        p.circle_filled(pill.left_center() + vec2(11., 0.), 3., Color32::WHITE);
-        heading(
-            &p,
-            pill.center() + vec2(5., 0.),
-            "LIVE",
-            11.,
-            37.,
-            Color32::WHITE,
-        );
+        if g.state == 1 {
+            p.rect_filled(pill, 11, style::rgb(0xc62f43));
+            p.circle_filled(pill.left_center() + vec2(11., 0.), 3., Color32::WHITE);
+            heading(
+                &p,
+                pill.center() + vec2(5., 0.),
+                "LIVE",
+                11.,
+                37.,
+                Color32::WHITE,
+            );
+        } else {
+            let upcoming = g.state == 0;
+            p.rect_filled(
+                pill,
+                11,
+                if upcoming {
+                    self.accent()
+                } else {
+                    Color32::from_gray(220)
+                },
+            );
+            heading(
+                &p,
+                pill.center(),
+                if upcoming { "LATER" } else { "FINAL" },
+                11.,
+                50.,
+                style::rgb(0x10141b),
+            );
+        }
         let line = |at: Pos2, text: &str, width: f32, right: bool, size: f32, color: Color32| {
             let mut job = eframe::egui::text::LayoutJob::simple_singleline(
                 text.into(),
@@ -595,7 +646,9 @@ impl App {
                     );
                 }
             }
-            let score = if self.hide || g.a.score.is_empty() || g.b.score.is_empty() {
+            let score = if g.state == 0 {
+                g.score(false)
+            } else if self.hide || g.a.score.is_empty() || g.b.score.is_empty() {
                 "VS".into()
             } else {
                 format!("{} – {}", g.a.score, g.b.score)
@@ -603,13 +656,13 @@ impl App {
             let font = (h * 0.18).min(w * 0.43 / score.chars().count() as f32);
             heading(
                 &p,
-                c - vec2(0., h * 0.11),
+                c - vec2(0., h * if g.state == 1 { 0.11 } else { 0.045 }),
                 &score,
                 font.max(13.),
                 w * 0.32,
                 Color32::WHITE,
             );
-            if !self.hide {
+            if g.state == 1 && !self.hide {
                 heading(
                     &p,
                     c + vec2(0., h * 0.035),
@@ -619,6 +672,26 @@ impl App {
                     Color32::from_gray(238),
                 );
             }
+        }
+        if g.state != 1 {
+            let detail = if g.b.name.is_empty() {
+                g.score(self.hide)
+            } else if g.state == 0 {
+                "Later today".to_owned()
+            } else if self.hide {
+                "Score hidden".to_owned()
+            } else {
+                "Full time".to_owned()
+            };
+            heading(
+                &p,
+                c + vec2(0., h * 0.102),
+                &detail,
+                if small { 11. } else { 14. },
+                w * 0.32,
+                Color32::LIGHT_GRAY,
+            );
+            return;
         }
         let play = Rect::from_center_size(
             c + vec2(0., h * 0.21),
@@ -695,4 +768,29 @@ fn carousel_spacing() {
         }
         assert_eq!(Deck::new(w, 1).rect(r, 0.), r);
     }
+}
+
+#[test]
+fn banner_priority() {
+    let mut items:Vec<_>=(0..9).map(|i|{
+ let mut g=parse_game(&json!({"date":format!("2026-12-27T0{i}:00Z"),"id":i.to_string(),"competitions":[{"competitors":[{},{}]}]}),0).unwrap();
+ g.state=2;g
+ }).collect();
+    assert!(featured_games(&[]).is_empty());
+    let ids = |items: &[Game]| {
+        featured_games(items)
+            .iter()
+            .map(|g| g.id.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&items), ["8", "7", "6", "5", "4"]);
+    items[7].state = 0;
+    items[8].state = 0;
+    assert_eq!(ids(&items), ["7", "8"]);
+    items[0].state = 1;
+    items[2].state = 1;
+    assert_eq!(ids(&items), ["0", "2"]);
+    items[0].state = 2;
+    items[2].state = 2;
+    assert_eq!(ids(&items), ["7", "8"]);
 }
