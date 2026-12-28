@@ -4,6 +4,8 @@ use super::*;
 pub(super) struct Carousel {
     active: Option<(usize, String)>,
     since: f64,
+    paused: Option<f64>,
+    grab: f32,
     order: Vec<&'static str>,
     count: usize,
     motion: Option<(f64, f32)>,
@@ -11,6 +13,50 @@ pub(super) struct Carousel {
     pub(super) missing: Option<Instant>,
 }
 
+// Fractional slots keep adjoining cards a fixed distance apart through wraparound.
+struct Deck {
+    main: f32,
+    side: f32,
+    gap: f32,
+}
+impl Deck {
+    fn new(w: f32, count: usize) -> Self {
+        let side = if count < 2 {
+            0.
+        } else if w < 520. {
+            (w * 0.085).max(24.)
+        } else {
+            (w * 0.135).min(210.)
+        };
+        let gap = if count < 2 {
+            0.
+        } else if w < 520. {
+            6.
+        } else {
+            14.
+        };
+        Self {
+            main: w - 2. * (side + gap),
+            side,
+            gap,
+        }
+    }
+    fn rect(&self, area: Rect, slot: f32) -> Rect {
+        let depth = slot.abs().min(1.);
+        let x = depth * ((self.main + self.side) * 0.5 + self.gap)
+            + (slot.abs() - 1.).max(0.) * (self.side + self.gap);
+        Rect::from_center_size(
+            area.center() + vec2(slot.signum() * x, 0.),
+            vec2(
+                self.main + (self.side - self.main) * depth,
+                area.height() * (1. - 0.145 * depth),
+            ),
+        )
+    }
+}
+fn ease(t: f32) -> f32 {
+    t * t * (3. - 2. * t)
+}
 fn neighbor(index: usize, dir: i32, len: usize) -> usize {
     (index as i32 + dir).rem_euclid(len as i32) as usize
 }
@@ -115,7 +161,7 @@ impl App {
             .ctx()
             .load_texture("match-crest", image, TextureOptions::LINEAR);
         let id = t.id();
-        if self.hero.textures.len() >= 5 {
+        if self.hero.textures.len() >= 10 {
             let _ = self.hero.textures.remove(0);
         }
         self.hero.textures.push((key, t));
@@ -149,6 +195,7 @@ impl App {
             .unwrap_or_else(|| {
                 self.hero.active = Some((live[0].l, live[0].id.clone()));
                 self.hero.since = time;
+                self.hero.paused = None;
                 self.hero.motion = None;
                 0
             });
@@ -160,161 +207,248 @@ impl App {
         if !ui.is_rect_visible(r) {
             return;
         }
-        let small = width < 620.;
-        let inset = if count == 1 {
-            0.
-        } else if small {
-            32.
+        let deck = Deck::new(width, count);
+        let center = deck.rect(r, 0.);
+        let hit = ui.interact(r, ui.id().with("featured"), Sense::click_and_drag());
+        let engaged = ui.rect_contains_pointer(r) || hit.dragged();
+        let reveal =
+            ui.ctx()
+                .animate_bool_with_time(ui.id().with("banner-controls"), engaged, 0.24);
+        let pointer = hit
+            .interact_pointer_pos()
+            .or_else(|| ui.input(|i| i.pointer.hover_pos()));
+        let hover = if count > 1 && engaged {
+            [-1, 1]
+                .into_iter()
+                .find(|&dir| pointer.is_some_and(|pos| deck.rect(r, dir as f32).contains(pos)))
+                .unwrap_or(0)
         } else {
-            52.
+            0
         };
-        let hit = ui.interact(
-            r.shrink2(vec2(inset, 0.)),
-            ui.id().with("featured"),
-            Sense::click_and_drag(),
-        );
-        let mut step = 0;
-        let mut buttons = vec![];
-        if count > 1 {
-            for dir in [-1, 1] {
-                let center = r.center() + vec2(dir as f32 * (width - inset) * 0.5, 0.);
-                let btn = ui
-                    .interact(
-                        Rect::from_center_size(center, vec2(inset, 52.)),
-                        ui.id().with(("hero-arrow", dir)),
-                        Sense::click(),
-                    )
-                    .on_hover_cursor(CursorIcon::PointingHand);
-                if btn.clicked() {
-                    step = dir;
-                }
-                buttons.push((center, dir as f32, btn.hovered()));
-            }
-        }
         let mut offset = 0.;
         if count > 1 {
-            if hit.dragged() || hit.drag_stopped() {
-                offset = ui
-                    .input(|i| {
-                        i.pointer
-                            .latest_pos()
-                            .zip(i.pointer.press_origin())
-                            .map(|(p, o)| p.x - o.x)
-                    })
-                    .unwrap_or_else(|| ui.data(|d| d.get_temp(hit.id)).unwrap_or(0_f32))
-                    .clamp(-width, width);
-                ui.data_mut(|d| d.insert_temp(hit.id, offset));
-                self.hero.since = time;
-                self.hero.motion = None;
-                if hit.drag_stopped() {
-                    step = swipe_step(offset, width);
-                    if step == 0 {
-                        self.hero.motion = Some((time, offset));
-                    }
-                }
-            } else if step == 0
-                && time - self.hero.since >= 6.
-                && !hit.is_pointer_button_down_on()
-                && !hit.clicked()
-                && !ui.input(|i| i.pointer.any_down())
-            {
-                step = 1;
-            }
-            if step != 0 {
-                index = neighbor(index, step, count);
-                self.hero.active = Some((live[index].l, live[index].id.clone()));
-                self.hero.since = time;
-                self.hero.motion = Some((time, offset + step as f32 * width));
-            }
+            let mut step = 0;
             if let Some((start, from)) = self.hero.motion {
-                let t = ((time - start) / 0.42).clamp(0., 1.) as f32;
-                offset = from * (1. - t).powi(3);
+                let t = ((time - start) / 0.54).clamp(0., 1.) as f32;
+                offset = from * (1. - ease(t));
                 if t >= 1. {
                     self.hero.motion = None;
                 } else {
                     ui.ctx().request_repaint();
                 }
             }
-            ui.ctx().request_repaint_after(Duration::from_secs_f64(
-                (6. - (time - self.hero.since)).clamp(0.05, 6.),
-            ));
+            if hit.dragged() || hit.drag_stopped() {
+                if hit.drag_started() {
+                    self.hero.grab = offset;
+                    self.hero.motion = None;
+                }
+                self.hero.grab += hit.drag_delta().x / center.width();
+                if self.hero.grab.abs() >= 1. {
+                    let whole = self.hero.grab.trunc() as i32;
+                    self.hero.grab -= whole as f32;
+                    index = neighbor(index, -whole, count);
+                    self.hero.active = Some((live[index].l, live[index].id.clone()));
+                }
+                offset = self.hero.grab;
+                self.hero.since = time;
+                if hit.drag_stopped() {
+                    step = swipe_step(offset * center.width(), center.width());
+                    if step == 0 {
+                        let velocity = ui.input(|i| i.pointer.velocity().x);
+                        if velocity.abs() > 450.
+                            && offset.abs() > 0.035
+                            && velocity.signum() == offset.signum()
+                        {
+                            step = -velocity.signum() as i32;
+                        } else {
+                            self.hero.motion = Some((time, offset));
+                        }
+                    }
+                }
+            } else if self.hero.motion.is_none() {
+                if hit.clicked() {
+                    step = hover;
+                } else if !engaged
+                    && self.hero.paused.is_none()
+                    && !ui.input(|i| i.pointer.any_down())
+                    && time - self.hero.since >= 6.
+                {
+                    step = 1;
+                }
+            }
+            if step != 0 {
+                index = neighbor(index, step, count);
+                self.hero.active = Some((live[index].l, live[index].id.clone()));
+                self.hero.since = time;
+                offset += step as f32;
+                self.hero.motion = Some((time, offset));
+                ui.ctx().request_repaint();
+            }
+            if engaged {
+                let start = *self.hero.paused.get_or_insert(time);
+                self.hero.paused = Some(start.max(self.hero.since));
+            } else if let Some(start) = self.hero.paused.take() {
+                self.hero.since += time - start;
+            }
         }
-        if count > 1 {
-            let pixels = physical_size(
-                (height * 0.35).min(width * 0.165),
-                ui.ctx().pixels_per_point(),
-            );
-            let next = live[neighbor(index, 1, count)];
-            self.preload(&next.a.logo, pixels);
-            self.preload(&next.b.logo, pixels);
-        }
-        let mut inner = ui.new_child(UiBuilder::new().max_rect(r));
-        inner.set_clip_rect(ui.clip_rect().intersect(r));
-        if offset.abs() > 0.5 && count > 1 {
-            let dir = if offset > 0. { -1 } else { 1 };
-            self.slide(
-                &inner,
-                r.translate(vec2(offset + dir as f32 * width, 0.)),
-                live[neighbor(index, dir, count)],
-            );
-        }
-        self.slide(&inner, r.translate(vec2(offset, 0.)), live[index]);
-        let p = ui.painter();
-        let engaged = ui.rect_contains_pointer(r) || hit.dragged() || hit.has_focus();
-        let reveal =
-            ui.ctx()
-                .animate_bool_with_time(ui.id().with("banner-controls"), engaged, 0.24);
+        let p = ui.painter_at(r);
         let visibility = 0.12 + 0.88 * reveal;
-        for (center, dir, hover) in buttons {
-            let opacity = ui.ctx().animate_bool_with_time(
-                ui.id().with(("arrow-hover", dir as i32)),
-                hover,
-                0.15,
+        let size = (height * 0.35).min(deck.main * 0.165);
+        for n in -2..=2 {
+            if count == 1 && n != 0 {
+                continue;
+            }
+            let slot = n as f32 + offset;
+            if slot.abs() >= 2. {
+                continue;
+            }
+            let card = deck.rect(r, slot);
+            if !card.intersects(r) {
+                continue;
+            }
+            let g = live[neighbor(index, n, count)];
+            let depth = slot.abs().min(1.);
+            let focused = n == hover && engaged && !hit.dragged();
+            let lift = ui.ctx().animate_bool_with_time(
+                ui.id().with(("preview-lift", n)),
+                focused && n != 0,
+                0.16,
             );
-            let dx = dir * (3. + opacity);
-            let center = center + vec2(dir * opacity * 2., 0.);
-            p.add(Shape::line(
-                vec![
-                    center + vec2(-dx, -7.),
-                    center + vec2(dx, 0.),
-                    center + vec2(-dx, 7.),
-                ],
+            let card = card.expand2(vec2(0., lift * height * 0.026));
+            let mut inner = ui.new_child(UiBuilder::new().max_rect(card));
+            inner.set_clip_rect(ui.clip_rect().intersect(r).intersect(card));
+            let texture = self.backdrop(ui, center, g, size);
+            // Crop toward the outer crest instead of compressing the whole backdrop.
+            let span = (card.aspect_ratio() / center.aspect_ratio()).min(1.);
+            let start = (1. - span) * (0.5 + slot.signum() * 0.25);
+            Image::new((texture, card.size()))
+                .uv(Rect::from_min_max(pos2(start, 0.), pos2(start + span, 1.)))
+                .corner_radius(18)
+                .paint_at(&inner, card);
+            let tint = (depth * (92. - lift * 64.)) as u8;
+            p.rect_filled(card, 18, Color32::from_black_alpha(tint));
+            p.rect_stroke(
+                card,
+                18,
                 Stroke::new(
-                    1.7_f32,
-                    Color32::from_gray((160. + 95. * opacity) as u8).gamma_multiply(visibility),
+                    1_f32,
+                    Color32::from_gray(215).gamma_multiply(0.13 + lift * 0.45 + (1. - depth) * 0.1),
                 ),
-            ));
+                StrokeKind::Inside,
+            );
+            let blend = ease(((depth - 0.24) / 0.5).clamp(0., 1.));
+            if blend < 1. {
+                inner.set_opacity(1. - blend);
+                self.slide(
+                    &inner,
+                    Rect::from_center_size(card.center(), center.size()),
+                    g,
+                );
+            }
+            if blend > 0. {
+                let mut preview = ui.new_child(UiBuilder::new().max_rect(card));
+                preview.set_clip_rect(inner.clip_rect());
+                preview.set_opacity(blend * (0.85 + lift * 0.15));
+                self.preview(&preview, card, g, size, slot.signum(), visibility);
+            }
         }
         if count > 1 {
             let at = r.center_bottom() - vec2(0., 14.);
             let segments = count.min(7);
-            let length = (width * 0.32).clamp(92., 245.);
+            let length = (deck.main * 0.32).clamp(86., 245.);
             let slot = length / segments as f32;
-            let elapsed = ((time - self.hero.since) / 6.).clamp(0., 1.) as f32;
+            let elapsed =
+                ((self.hero.paused.unwrap_or(time) - self.hero.since) / 6.).clamp(0., 1.) as f32;
             for i in 0..segments {
                 let bar = Rect::from_min_size(
                     at + vec2(-length / 2. + slot * i as f32 + 2., -1.5),
                     vec2(slot - 4., 3.),
                 );
-                p.rect_filled(
-                    bar,
-                    2,
-                    Color32::from_gray(if i == index % segments { 117 } else { 84 })
-                        .gamma_multiply(visibility),
-                );
+                p.rect_filled(bar, 2, Color32::from_gray(95).gamma_multiply(visibility));
                 if i == index % segments {
                     let mut fill = bar;
                     fill.set_width((elapsed * bar.width()).max(3.));
                     p.rect_filled(fill, 2, self.accent().gamma_multiply(visibility));
                 }
             }
-            ui.ctx()
-                .request_repaint_after(Duration::from_millis(if engaged { 40 } else { 180 }));
+            if !engaged {
+                ui.ctx().request_repaint_after(Duration::from_millis(120));
+            }
         }
-        if hit.clicked() && self.hero.motion.is_none() {
+        if hit.clicked()
+            && self.hero.motion.is_none()
+            && pointer.is_some_and(|pos| center.contains(pos))
+        {
             self.watch_game(live[index]);
         }
-        hit.on_hover_cursor(CursorIcon::PointingHand);
+        let cursor = if hit.dragged() {
+            CursorIcon::Grabbing
+        } else {
+            CursorIcon::PointingHand
+        };
+        hit.on_hover_cursor(cursor);
+    }
+    fn preview(&mut self, ui: &Ui, r: Rect, g: &Game, full: f32, dir: f32, visibility: f32) {
+        let p = ui.painter();
+        let c = r.center();
+        let w = r.width();
+        let h = r.height();
+        let small = w < 80.;
+        let mark = (w * 0.43).min(h * 0.22).max(14.);
+        for (side, t) in [(-1., &g.a), (1., &g.b)] {
+            let at = c + vec2(0., side * h * 0.205);
+            let pixels = physical_size(full, ui.ctx().pixels_per_point());
+            self.preload(&t.logo, pixels);
+            if let Some((tex, dark, _)) = [pixels, physical_size(48., ui.ctx().pixels_per_point())]
+                .into_iter()
+                .find_map(|n| self.logos.get(&(t.logo.clone(), n))?.as_ref())
+            {
+                let dim = tex.size_vec2();
+                if *dark {
+                    p.circle_filled(at, mark * 0.55, Color32::from_gray(225));
+                }
+                p.image(
+                    tex.id(),
+                    Rect::from_center_size(at, dim * (mark / dim.max_elem())),
+                    Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+            } else if !small {
+                heading(p, at, &t.code, 14., w - 8., Color32::WHITE);
+            }
+        }
+        if !small {
+            heading(
+                p,
+                c - vec2(0., h * 0.40),
+                LEAGUES[g.l].0,
+                12.,
+                w - 10.,
+                Color32::LIGHT_GRAY,
+            );
+            let score = if self.hide || g.a.score.is_empty() || g.b.score.is_empty() {
+                "VS".into()
+            } else {
+                g.score(false)
+            };
+            heading(
+                p,
+                c,
+                &score,
+                (w * 0.14).clamp(13., 22.),
+                w - 8.,
+                Color32::WHITE,
+            );
+        }
+        let at = if small { c } else { c + vec2(0., h * 0.4) };
+        p.add(Shape::line(
+            vec![
+                at + vec2(-dir * 2.5, -5.),
+                at + vec2(dir * 2.5, 0.),
+                at + vec2(-dir * 2.5, 5.),
+            ],
+            Stroke::new(1.6_f32, Color32::WHITE.gamma_multiply(visibility)),
+        ));
     }
     fn slide(&mut self, ui: &Ui, r: Rect, g: &Game) {
         let w = r.width();
@@ -322,8 +456,7 @@ impl App {
         let small = w < 620.;
         let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(r));
         let size = (h * 0.35).min(w * 0.165);
-        let id = self.backdrop(ui, r, g, size);
-        Image::new((id, r.size())).corner_radius(18).paint_at(ui, r);
+
         let c = r.center();
         let top = r.center_top() + vec2(0., h * 0.115);
         let league = LEAGUES[g.l].0;
@@ -380,19 +513,21 @@ impl App {
         line(
             pos2(league_x, top.y),
             league,
-            w * 0.52 - (league_x - r.left()),
+            (if w < 440. { w - 14. } else { w * 0.52 }) - (league_x - r.left()),
             false,
             font,
             Color32::WHITE,
         );
-        line(
-            pos2(r.right() - if small { 13. } else { 22. }, top.y),
-            &venue,
-            w * 0.45 - 15.,
-            true,
-            font,
-            Color32::from_gray(244),
-        );
+        if w >= 440. {
+            line(
+                pos2(r.right() - if small { 13. } else { 22. }, top.y),
+                &venue,
+                w * 0.45 - 15.,
+                true,
+                font,
+                Color32::from_gray(244),
+            );
+        }
         if g.b.name.is_empty() {
             heading(
                 &p,
@@ -545,4 +680,19 @@ fn text_bands_protect_contrast() {
     assert!(text_shade(0.69) < 0.5);
     assert!(text_shade(0.795) < 0.5);
     assert!(text_shade(0.42) > 0.99);
+}
+
+#[test]
+fn carousel_spacing() {
+    for w in [340., 840., 1900.] {
+        let r = Rect::from_min_size(Pos2::ZERO, vec2(w, 280.));
+        let d = Deck::new(w, 4);
+        for i in 0..=10 {
+            let t = i as f32 / 10.;
+            let a = d.rect(r, -t);
+            let b = d.rect(r, 1. - t);
+            assert!((b.left() - a.right() - d.gap).abs() < 0.001);
+        }
+        assert_eq!(Deck::new(w, 1).rect(r, 0.), r);
+    }
 }
