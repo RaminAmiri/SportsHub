@@ -4,7 +4,7 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
-## Version 0.38.0
+## Version 0.39.0
 
 Settings now uses shared control heights and label columns. Buffer duration, program guide actions and automatic refresh align across pages. Related buttons and theme cards share consistent widths. Narrow layouts wrap controls when space is limited.
 
@@ -87,3 +87,7 @@ The Rust interface uses egui and eframe. The separately packaged external libmpv
 ### Featured matches
 
 The carousel shows all live matches, then falls back to today's upcoming games when none are live. Once games have finished it shows up to five results from the latest scheduled starts. Only live matches open playback. Hover to pause, swipe in either direction, click a side preview to bring it forward, or click the center live match to watch. The navigation fades when the pointer leaves the banner. The banner shows the competition logo when available, uses blurred team crests and displays the venue, home or away designation and team records when available. Hide scores also hides team records. The standalone channel browser is hidden. Playback source selection is still available in the player.
+
+### Ambient background
+
+In Settings → Appearance, choose a blend or pick three custom colours. Motion and intensity are independent of the colour theme. Still freezes the background. Switch it off for a flat canvas. Full video playback skips the background.

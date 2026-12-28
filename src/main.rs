@@ -161,6 +161,7 @@ enum Page {
     Watch,
     Settings,
 }
+mod ambient;
 mod channels;
 mod front;
 mod glass;
@@ -172,6 +173,8 @@ struct App {
     selection: selection::Selection,
     hardware: bool,
     theme: usize,
+    ambient: ambient::Ambient,
+    phase: f32,
     active_theme: Option<usize>,
     diagnostics: bool,
     first_frame: Option<u128>,
@@ -283,6 +286,8 @@ impl App {
         let mut app = Self {
             selection: selection::Selection::load(&p),
             hardware: p["hardware"].as_bool().unwrap_or(true),
+            ambient: ambient::Ambient::load(&p["ambient"], p["theme"] == 4),
+            phase: 0.,
             theme: p["theme"].as_u64().unwrap_or(0).min(4) as usize,
             active_theme: None,
             diagnostics: std::env::args().any(|a| a == "--startup-check"),
@@ -474,7 +479,7 @@ impl App {
         app
     }
     fn save_config(&mut self) {
-        let mut v = json!({"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"hide":self.hide,"teams":self.fav,"pins":self.pins});
+        let mut v = json!({"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"ambient":self.ambient.saved(),"hide":self.hide,"teams":self.fav,"pins":self.pins});
         if !dir().join("sources.bin").exists() && self.source.configured() {
             let old = read_json(dir().join("preferences.json"));
             if old["playlist"].is_string() {
@@ -1500,7 +1505,7 @@ impl eframe::App for App {
                 Color32::BLACK,
             );
         } else {
-            self.canvas(ctx);
+            self.ambient.paint(ctx, self.base(), &mut self.phase);
         }
         if !cinema {
             self.window_strip(ctx);

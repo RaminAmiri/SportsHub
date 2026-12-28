@@ -106,10 +106,6 @@ impl App {
         }
         ctx.set_visuals(v);
     }
-    pub fn canvas(&self, ctx: &Context) {
-        ctx.layer_painter(LayerId::background())
-            .rect_filled(ctx.screen_rect(), 0, self.base());
-    }
     pub fn themes(&mut self, ui: &mut Ui) {
         ui.strong("Colour theme");
         ui.add_space(3.);

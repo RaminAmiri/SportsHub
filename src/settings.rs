@@ -278,7 +278,10 @@ impl App {
                         });
                 }
                 Section::Iptv => self.iptv_settings(ui),
-                Section::Appearance => self.themes(ui),
+                Section::Appearance => {
+                    self.themes(ui);
+                    self.ambient_settings(ui);
+                }
                 Section::About => {
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(Vec2::splat(56.), Sense::hover());
