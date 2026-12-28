@@ -24,7 +24,7 @@ jobs:
           Update-MpSignature -ErrorAction Stop
           ./installer/scan.ps1 -Path $env:GITHUB_WORKSPACE
       - name: Test installer safety checks with inert samples
-        run: ./installer/test-content.ps1
+        run: ./installer/test-content.ps1 -TestWix
       - name: Prepare pinned Windows build inputs
         run: ./installer/prepare.ps1
       - name: Fetch locked dependencies and compile offline

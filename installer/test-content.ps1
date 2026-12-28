@@ -1,3 +1,4 @@
+param([switch]$TestWix, [string]$WixBin)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path ([IO.Path]::GetTempPath()) ("sportshub-test-" + [guid]::NewGuid())
 $manifest = Join-Path $root 'sample.xml'
@@ -28,6 +29,22 @@ try {
         throw "Accepted invalid fixture: $reason"
     }
     & "$PSScriptRoot/check-content.ps1" @argsForCheck
+    if ($TestWix) {
+        # Exercise the real toolchain with text fixtures. Never install or upload this package.
+        $bin = & "$PSScriptRoot/wix-tools.ps1" -WixBin $WixBin
+        $out = Join-Path $root 'fixture package'
+        $unpacked = Join-Path $root 'fixture files'
+        $wxs = Join-Path $root 'fixture.wxs'
+        & "$PSScriptRoot/build.ps1" -WixBin $bin -Payload $payload -Destination $out
+        $msi = @(Get-ChildItem $out -File -Filter '*.msi')
+        if ($msi.Count -ne 1) { throw 'Expected one sample installer' }
+        & "$bin/dark.exe" -nologo -x $unpacked $msi[0].FullName -o $wxs
+        if ($LASTEXITCODE) { throw 'Sample MSI extraction failed' }
+        & "$PSScriptRoot/check-content.ps1" -Extracted $unpacked -Payload $payload -Manifest $wxs -ScannedExeHash $argsForCheck.ScannedExeHash
+        Write-Host 'WiX successfully built and verified a temporary installer using text samples.'
+        Set-Content "$payload/assets/SportsHub.ico" 'icon'
+        Set-Content "$payload/assets/SportsHub.png" 'Logo'
+    }
     Set-Content $manifest ($xml + '<CustomAction Id="Unexpected"/></Wix>')
     Assert-Rejected 'Unexpected executable installer action'
     Set-Content $manifest ($xml.Replace('SportsHub.exe','Other.exe') + '</Wix>')

@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$bin = Join-Path $env:WIX 'bin'
+$bin = & "$PSScriptRoot/wix-tools.ps1"
 $payload = Join-Path $env:RUNNER_TEMP 'payload'
 $out = Join-Path $env:RUNNER_TEMP 'installer'
 $inspect = Join-Path $env:RUNNER_TEMP 'inspect'
