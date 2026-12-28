@@ -14,6 +14,19 @@ pub struct Player {
     dispose: unsafe extern "C" fn(Handle),
     _dll: libloading::Library,
 }
+// Check at the player boundary too, including channels restored from disk.
+fn valid_stream(source: &str) -> bool {
+    if source.chars().any(char::is_control) || source.contains('\\') {
+        return false;
+    }
+    let Some((scheme, rest)) = source.split_once("://") else {
+        return false;
+    };
+    matches!(scheme, "http" | "https")
+        && !rest.starts_with('/')
+        && url::Url::parse(source).is_ok_and(|url| url.has_host())
+}
+
 impl Player {
     pub fn new() -> Option<Self> {
         unsafe {
@@ -49,6 +62,13 @@ impl Player {
             if h.is_null() {
                 return None;
             }
+            // These are required safeguards. Other playback options are best effort.
+            for name in [c"config", c"load-scripts", c"ytdl"] {
+                if opt(h, name.as_ptr(), c"no".as_ptr()) < 0 {
+                    dispose(h);
+                    return None;
+                }
+            }
             for (k, v) in [
                 ("vo", "libmpv"),
                 ("hwdec", "auto-copy"),
@@ -63,8 +83,6 @@ impl Player {
                 ("osd-level", "0"),
                 ("idle", "yes"),
                 ("keep-open", "no"),
-                ("ytdl", "no"),
-                ("config", "no"),
             ] {
                 opt(
                     h,
@@ -157,6 +175,9 @@ impl Player {
         }
     }
     pub fn send(&self, args: &[&str]) -> bool {
+        if args.first() == Some(&"loadfile") && !args.get(1).is_some_and(|s| valid_stream(s)) {
+            return false;
+        }
         let Ok(strings) = args
             .iter()
             .map(|a| CString::new(*a))
@@ -237,4 +258,26 @@ fn last_contiguous_segment_only() {
         cache_range(&json!({"seekable-ranges":[{"start":2,"end":1}]})),
         None
     );
+}
+
+#[test]
+fn stream_sources_at_playback_boundary() {
+    for source in [
+        "https://example.org/live/index.m3u8?token=abc%2Fxyz",
+        "http://127.0.0.1:8080/live/user/pass/123.ts",
+        "http://[::1]:18347/test.y4m",
+    ] {
+        assert!(valid_stream(source));
+    }
+    for source in [
+        "",
+        "file:///C:/video.ts",
+        "playlist.m3u",
+        "https:///missing-host",
+        "https://example.org/live\nextra",
+        "http://example.org:99999/",
+        "https://example.org\\file",
+    ] {
+        assert!(!valid_stream(source));
+    }
 }
