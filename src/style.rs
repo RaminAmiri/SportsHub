@@ -60,10 +60,14 @@ impl App {
         rgb(0xf8f5f6)
     }
     pub fn paper(&self) -> Color32 {
-        rgb([0x1b1e24, 0x222418, 0x211811, 0x222534, 0x101012][self.theme])
+        self.theme_colors
+            .map(|p| p[0])
+            .unwrap_or_else(|| rgb([0x1b1e24, 0x222418, 0x211811, 0x222534, 0x101012][self.theme]))
     }
     pub fn accent(&self) -> Color32 {
-        rgb([0x98caff, 0xc5d38d, 0xe8ba90, 0xb9c5ff, 0xff876a][self.theme])
+        self.theme_colors
+            .map(|p| p[1])
+            .unwrap_or_else(|| rgb([0x98caff, 0xc5d38d, 0xe8ba90, 0xb9c5ff, 0xff876a][self.theme]))
     }
     pub fn base(&self) -> Color32 {
         rgb([0x101216, 0x11130c, 0x100c09, 0x10121e, 0x000000][self.theme])
@@ -71,7 +75,19 @@ impl App {
     pub fn configure(&mut self, ctx: &Context) {
         let cinema = !self.playing.is_empty() && !self.live.in_pip();
         let id = if cinema { 5 } else { self.theme };
-        if self.active_theme == Some(id) {
+        let old = self.theme_colors.take();
+        let goal = [self.paper(), self.accent()];
+        let colors = std::array::from_fn(|i| {
+            let mut c = goal[i].to_array();
+            for (k, v) in c[..3].iter_mut().enumerate() {
+                *v = ctx
+                    .animate_value_with_time(Id::new(("theme", i, k)), *v as f32, 0.3)
+                    .round() as u8;
+            }
+            Color32::from_rgb(c[0], c[1], c[2])
+        });
+        self.theme_colors = Some(colors);
+        if self.active_theme == Some(id) && old == Some(colors) {
             return;
         }
         self.active_theme = Some(id);

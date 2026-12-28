@@ -177,6 +177,7 @@ struct App {
     phase: f32,
     featured_colors: Option<[u32; 2]>,
     active_theme: Option<usize>,
+    theme_colors: Option<[Color32; 2]>,
     diagnostics: bool,
     first_frame: Option<u128>,
     tx: Sender<Msg>,
@@ -236,14 +237,25 @@ impl App {
         let ctx = &cc.egui_ctx;
         let mut fonts = FontDefinitions::default();
         for (family, name) in [
-            ("Body", "segoeui.ttf"),
+            ("Body", "Inter"),
             ("Display", "segoeuib.ttf"),
-            ("Medium", "seguisb.ttf"),
-            ("Score", "bahnschrift.ttf"),
+            ("Medium", "Inter Medium"),
+            ("Score", "Barlow"),
             ("Icons", "segmdl2.ttf"),
         ] {
             let mut faces = fonts.families[&FontFamily::Proportional].clone();
-            if let Some(bytes) = std::env::var_os("WINDIR")
+            let embedded: Option<&'static [u8]> = match family {
+                "Body" => Some(include_bytes!("../assets/fonts/Inter-400.ttf")),
+                "Medium" => Some(include_bytes!("../assets/fonts/Inter-600.ttf")),
+                "Score" => Some(include_bytes!("../assets/fonts/Barlow-SemiBold.ttf")),
+                _ => None,
+            };
+            if let Some(bytes) = embedded {
+                fonts
+                    .font_data
+                    .insert(name.into(), FontData::from_static(bytes).into());
+                faces.insert(0, name.into());
+            } else if let Some(bytes) = std::env::var_os("WINDIR")
                 .and_then(|root| fs::read(PathBuf::from(root).join("Fonts").join(name)).ok())
             {
                 fonts
@@ -294,6 +306,7 @@ impl App {
             featured_colors: None,
             theme: p["theme"].as_u64().unwrap_or(0).min(4) as usize,
             active_theme: None,
+            theme_colors: None,
             diagnostics: std::env::args().any(|a| a == "--startup-check"),
             first_frame: None,
             tx,
@@ -928,13 +941,26 @@ impl App {
             hit.is_pointer_button_down_on(),
             0.09,
         );
-        let r = r.expand2(r.size() * (0.014 * hover - 0.012 * press));
+        let lift = hover * (1. - press);
+        let r = r
+            .expand2(r.size() * (0.014 * hover - 0.012 * press))
+            .translate(vec2(0., -2. * lift));
+        ui.painter().add(
+            epaint::Shadow {
+                offset: [0, 2 + (3. * lift) as i8],
+                blur: 6 + (9. * lift) as u8,
+                spread: 0,
+                color: Color32::from_black_alpha(70 + (65. * lift) as u8),
+            }
+            .as_shape(r, 16),
+        );
+        ambient::frost(ui, r, lift);
         let p = ui.painter_at(r);
         let accent = self.accent();
         let muted = Color32::from_gray(191);
         let live = g.state == 1;
         let fav = self.favorite(g);
-        p.rect_filled(r, 16, Color32::from_rgba_unmultiplied(10, 12, 17, 145));
+        p.rect_filled(r, 16, Color32::from_rgba_unmultiplied(10, 12, 17, 95));
         p.rect_filled(
             r,
             16,
@@ -1223,13 +1249,23 @@ impl App {
                             .add_sized([26., 26.], Button::new(label).small())
                             .clicked()
                         {
-                            step = dir * (w + 12.);
+                            step = dir
+                                * (w + 12.)
+                                * ((ui.ctx().screen_rect().width() - 48.) / (w + 12.))
+                                    .floor()
+                                    .max(1.);
                         }
                     }
                 }
             }
         });
-        ScrollArea::horizontal()
+        let settle = ui.id().with(("settle", self.date, name, league));
+        if let Some(delta) = ui.ctx().data_mut(|d| d.remove_temp::<f32>(settle)) {
+            if step == 0. && !ui.input(|i| i.pointer.any_down()) {
+                step = delta;
+            }
+        }
+        let shelf = ScrollArea::horizontal()
             .id_salt(("posters", self.date, name, league, &self.selection.order))
             .max_height(158.)
             .auto_shrink([false, true])
@@ -1247,6 +1283,49 @@ impl App {
                 });
                 ui.add_space(6.);
             });
+        let viewport = shelf.inner_rect;
+        let remaining = shelf.content_size.x - viewport.width() - shelf.state.offset.x;
+        // After native kinetic scrolling stops, settle on a whole card unless at either boundary.
+        let moving = shelf.state.velocity().x.abs() > 0.;
+        let stopped = ui.ctx().data_mut(|d| {
+            let last = d.get_temp_mut_or_default::<bool>(settle.with("velocity"));
+            std::mem::replace(last, moving) && !moving
+        });
+        if stopped
+            && remaining > 1.
+            && shelf.state.offset.x > 1.
+            && !ui.input(|i| i.pointer.any_down())
+        {
+            let stride = w + 12.;
+            let delta = shelf.state.offset.x - (shelf.state.offset.x / stride).round() * stride;
+            if delta.abs() > 1. {
+                ui.ctx().data_mut(|d| d.insert_temp(settle, delta));
+                ui.ctx().request_repaint();
+            }
+        }
+        for (x, dir, hidden) in [
+            (viewport.left(), 1., shelf.state.offset.x),
+            (viewport.right(), -1., remaining),
+        ] {
+            if hidden > 1. {
+                let mut mesh = Mesh::default();
+                for (d, a) in [(0., 213), (0.45, 92), (1., 0)] {
+                    for y in [viewport.top(), viewport.bottom()] {
+                        let point = pos2(x + dir * d * hidden.min(37.), y);
+                        let c = ambient::sample(ui, point).unwrap_or(self.base());
+                        mesh.colored_vertex(
+                            point,
+                            Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), a),
+                        );
+                    }
+                }
+                for j in [0, 2] {
+                    mesh.add_triangle(j, j + 1, j + 2);
+                    mesh.add_triangle(j + 2, j + 1, j + 3);
+                }
+                ui.painter().add(mesh);
+            }
+        }
     }
     fn home(&mut self, ui: &mut Ui) {
         style::form_spacing(ui);
@@ -1322,6 +1401,7 @@ impl App {
             .id_salt(("feed", date, &self.selection.order))
             .auto_shrink(false)
             .show(ui, |ui| {
+                let mut dx = 0.;
                 if let Some((start, dir)) = ui
                     .ctx()
                     .data(|d| d.get_temp::<(f64, f32)>(Id::new("date-motion")))
@@ -1329,58 +1409,67 @@ impl App {
                     let left = 1. - ((ui.input(|i| i.time) - start) / 0.23).clamp(0., 1.) as f32;
                     if left > 0. {
                         ui.multiply_opacity(1. - left * 0.65);
-                        ui.add_space(8. * left * left * dir);
+                        dx = 24. * left * left * dir;
                         ui.ctx().request_repaint();
                     }
                 }
-                if games.is_empty() && self.busy {
-                    let t = ui.input(|i| i.time) as f32;
-                    for i in 0..3 {
-                        let (r, _) = ui
-                            .allocate_exact_size(vec2(ui.available_width(), 110.), Sense::hover());
-                        ui.painter().rect_filled(
-                            r,
-                            16,
-                            Color32::from_white_alpha((4. + 2. * (t * 4. + i as f32).sin()) as u8),
+                ui.with_visual_transform(
+                    emath::TSTransform::from_translation(vec2(dx, 0.)),
+                    |ui| {
+                        if games.is_empty() && self.busy {
+                            let t = ui.input(|i| i.time) as f32;
+                            for i in 0..3 {
+                                let (r, _) = ui.allocate_exact_size(
+                                    vec2(ui.available_width(), 110.),
+                                    Sense::hover(),
+                                );
+                                ui.painter().rect_filled(
+                                    r,
+                                    16,
+                                    Color32::from_white_alpha(
+                                        (4. + 2. * (t * 4. + i as f32).sin()) as u8,
+                                    ),
+                                );
+                            }
+                            ui.ctx().request_repaint_after(Duration::from_millis(50));
+                        }
+                        self.featured_colors = None;
+                        if date == now {
+                            self.match_banner(ui, &games);
+                        }
+                        if games.is_empty() && !self.busy {
+                            ui.label(if self.status.contains("unavailable") {
+                                "Schedule unavailable. Try Refresh in Settings."
+                            } else {
+                                "No matches for this date."
+                            });
+                        }
+                        self.shelf(
+                            ui,
+                            "My teams",
+                            None,
+                            games.iter().filter(|g| self.favorite(g)).collect(),
                         );
-                    }
-                    ui.ctx().request_repaint_after(Duration::from_millis(50));
-                }
-                self.featured_colors = None;
-                if date == now {
-                    self.match_banner(ui, &games);
-                }
-                if games.is_empty() && !self.busy {
-                    ui.label(if self.status.contains("unavailable") {
-                        "Schedule unavailable. Try Refresh in Settings."
-                    } else {
-                        "No matches for this date."
-                    });
-                }
-                self.shelf(
-                    ui,
-                    "My teams",
-                    None,
-                    games.iter().filter(|g| self.favorite(g)).collect(),
+                        if date == now {
+                            self.shelf(
+                                ui,
+                                "Live now",
+                                None,
+                                games.iter().filter(|g| g.state == 1).collect(),
+                            );
+                            self.shelf(
+                                ui,
+                                "Later today",
+                                None,
+                                games.iter().filter(|g| g.state == 0).collect(),
+                            );
+                        }
+                        for (l, row) in self.selection.league_rows(&games) {
+                            self.shelf(ui, LEAGUES[l].0, Some(l), row);
+                        }
+                        ui.add_space(12.);
+                    },
                 );
-                if date == now {
-                    self.shelf(
-                        ui,
-                        "Live now",
-                        None,
-                        games.iter().filter(|g| g.state == 1).collect(),
-                    );
-                    self.shelf(
-                        ui,
-                        "Later today",
-                        None,
-                        games.iter().filter(|g| g.state == 0).collect(),
-                    );
-                }
-                for (l, row) in self.selection.league_rows(&games) {
-                    self.shelf(ui, LEAGUES[l].0, Some(l), row);
-                }
-                ui.add_space(12.);
             });
     }
     fn tables(&mut self, ui: &mut Ui) {

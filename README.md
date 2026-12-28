@@ -4,7 +4,9 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
-## Version 0.40.0
+## Version 0.41.0
+
+Spring carousel, frosted ambient cards, directional date transitions and tabular scores. Inter static weights (400 and 600, optical size 14) and Barlow SemiBold (tabular digits mapped by default) are derived from Google Fonts. See assets/fonts for OFL licenses, also available in Settings → About.
 
 Matches has a compact header, animated score cards and league shelves. Enable Adaptive ambient in Appearance to follow the featured teams. Your manual palette is preserved.
 

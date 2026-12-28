@@ -68,6 +68,7 @@ impl Ambient {
         }
         let base = Color32::from_rgb(background[0], background[1], background[2]);
         if !self.enabled || self.level == 0 {
+            ctx.data_mut(|d| d.remove::<Backdrop>(Id::new("field")));
             painter.rect_filled(rect, 0, base);
             return;
         }
@@ -100,14 +101,11 @@ impl Ambient {
                 },
             ) as u8;
         }
-        painter.add(field(
-            rect,
-            palette,
-            base,
-            *phase,
-            self.level as f32 * 0.0038,
-            36,
-        ));
+        let shape = field(rect, palette, base, *phase, self.level as f32 * 0.0038, 36);
+        if let Shape::Mesh(grid) = &shape {
+            ctx.data_mut(|d| d.insert_temp(Id::new("field"), Backdrop(rect, grid.clone())));
+        }
+        painter.add(shape);
     }
 }
 // Three broad moving washes. Vertex colours are interpolated by the renderer.
@@ -298,4 +296,66 @@ mod tests {
         assert_eq!(invalid.palette(), colors(0));
         assert_eq!(invalid.speed, 3);
     }
+}
+
+// Share the coarse background grid. Sampling it avoids a GPU readback on every frame.
+#[derive(Clone)]
+struct Backdrop(Rect, std::sync::Arc<Mesh>);
+impl Backdrop {
+    fn at(&self, p: Pos2) -> Color32 {
+        let uv = (p - self.0.min) / self.0.size() * 36.;
+        let x = uv.x.clamp(0., 35.999);
+        let y = uv.y.clamp(0., 35.999);
+        let j = y as usize * 37 + x as usize;
+        let c = |i: usize| self.1.vertices[i].color;
+        let mix = |a: Color32, b: Color32, t: f32| a.lerp_to_gamma(b, t);
+        mix(
+            mix(c(j), c(j + 1), x.fract()),
+            mix(c(j + 37), c(j + 38), x.fract()),
+            y.fract(),
+        )
+    }
+}
+fn backdrop(ui: &Ui) -> Option<Backdrop> {
+    ui.ctx().data(|d| d.get_temp(Id::new("field")))
+}
+pub(super) fn sample(ui: &Ui, p: Pos2) -> Option<Color32> {
+    backdrop(ui).map(|b| b.at(p))
+}
+pub(super) fn frost(ui: &Ui, r: Rect, lift: f32) {
+    let Some(bg) = backdrop(ui) else { return };
+    let mut m = Mesh::default();
+    // Refract the rim inward and blur the underlying light with a weighted cross kernel.
+    for j in 0..=8 {
+        let y = r.top() + r.height() * j as f32 / 8.;
+        let inset = if j == 0 || j == 8 { 16. } else { 0. };
+        for i in 0..=10 {
+            let pt = pos2(
+                r.left() + inset + (r.width() - 2. * inset) * i as f32 / 10.,
+                y,
+            );
+            let uv = (pt - r.center()) / (0.5 * r.size());
+            let q = pt - uv * (uv.x.abs().max(uv.y.abs()).powi(6) * (9. + lift * 6.));
+            let mut rgb = [0u16; 3];
+            for (d, weight) in [
+                (Vec2::ZERO, 4),
+                (vec2(24., 0.), 1),
+                (vec2(-24., 0.), 1),
+                (vec2(0., 24.), 1),
+                (vec2(0., -24.), 1),
+            ] {
+                for (sum, c) in rgb.iter_mut().zip(bg.at(q + d).to_array()) {
+                    *sum += c as u16 * weight;
+                }
+            }
+            let [a, b, c] = rgb.map(|v| (v / 8) as u8);
+            m.colored_vertex(pt, Color32::from_rgb(a, b, c));
+            let k = j * 11 + i;
+            if i > 0 && j > 0 {
+                m.add_triangle(k - 12, k - 11, k);
+                m.add_triangle(k - 12, k, k - 1);
+            }
+        }
+    }
+    ui.painter().add(m);
 }

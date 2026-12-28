@@ -46,15 +46,18 @@ impl App {
                     let (rect, response) =
                         ui.allocate_exact_size(vec2(nav.width(), 40.), Sense::click());
                     let p = ui.painter();
-                    if selected || response.hovered() {
+                    let glow = ui.ctx().animate_bool_with_time(
+                        response.id,
+                        selected || response.hovered(),
+                        0.16,
+                    );
+                    if glow > 0. {
                         p.rect_filled(
                             rect,
-                            7,
-                            if selected {
-                                self.paper()
-                            } else {
-                                Color32::from_white_alpha(9)
-                            },
+                            12,
+                            Color32::from_white_alpha(
+                                ((if selected { 7. } else { 3. }) * glow) as u8,
+                            ),
                         );
                     }
                     let color = if selected {
@@ -292,6 +295,10 @@ impl App {
                         });
                     });
                     ui.hyperlink_to("© 2026 @Ramiirio", "https://x.com/Ramiirio");
+                    ui.collapsing("Font licenses", |ui| {
+                        ui.label(include_str!("../assets/fonts/inter-OFL.txt"));
+                        ui.label(include_str!("../assets/fonts/barlow-OFL.txt"));
+                    });
                     divider(ui);
                     ui.horizontal_wrapped(|ui| {
                         if ui.button("Check for updates").clicked() {

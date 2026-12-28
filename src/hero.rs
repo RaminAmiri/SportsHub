@@ -73,6 +73,14 @@ impl Deck {
         )
     }
 }
+// Closed-form underdamped response with zero initial velocity.
+fn spring(t: f32) -> f32 {
+    if t >= 1. {
+        return 0.;
+    }
+    let phase = 6. * t;
+    (-7. * t).exp() * (phase.cos() + 7. / 6. * phase.sin())
+}
 fn ease(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
@@ -92,6 +100,18 @@ fn heading(p: &Painter, at: Pos2, text: &str, size: f32, width: f32, color: Colo
     let mut job = eframe::egui::text::LayoutJob::simple_singleline(
         text.into(),
         FontId::new(size, FontFamily::Name("Display".into())),
+        color,
+    );
+    job.wrap.max_width = width.max(1.);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = p.layout_job(job);
+    p.galley((at - galley.size() * 0.5).round(), galley, color);
+}
+fn score_heading(p: &Painter, at: Pos2, text: &str, size: f32, width: f32, color: Color32) {
+    let mut job = eframe::egui::text::LayoutJob::simple_singleline(
+        text.into(),
+        FontId::new(size, FontFamily::Name("Score".into())),
         color,
     );
     job.wrap.max_width = width.max(1.);
@@ -252,8 +272,8 @@ impl App {
         if count > 1 {
             let mut step = 0;
             if let Some((start, from)) = self.hero.motion {
-                let t = ((time - start) / 0.54).clamp(0., 1.) as f32;
-                offset = from * (1. - ease(t));
+                let t = ((time - start) / 0.62).clamp(0., 1.) as f32;
+                offset = from * spring(t);
                 if t >= 1. {
                     self.hero.motion = None;
                 } else {
@@ -354,8 +374,8 @@ impl App {
             })
         };
         self.featured_colors = Some([
-            color(&featured_game.a, 0x205da1),
-            color(&featured_game.b, 0x614493),
+            balanced_tint(color(&featured_game.a, 0x205da1)),
+            balanced_tint(color(&featured_game.b, 0x614493)),
         ]);
         let visibility = 0.32 + 0.68 * reveal;
         let size = (height * 0.375).min(deck.main * 0.165);
@@ -380,27 +400,66 @@ impl App {
                 0.16,
             );
             let card = card.expand2(vec2(0., lift * height * 0.026));
+            ui.painter().add(
+                epaint::Shadow {
+                    offset: [0, 4],
+                    blur: 15,
+                    spread: 0,
+                    color: Color32::from_black_alpha((130. - depth * 70. + lift * 45.) as u8),
+                }
+                .as_shape(card, 18),
+            );
             let mut inner = ui.new_child(UiBuilder::new().max_rect(card));
             inner.set_clip_rect(ui.clip_rect().intersect(r).intersect(card));
             let texture = self.backdrop(ui, center, g, size);
             // Crop toward the outer crest instead of compressing the whole backdrop.
             let span = (card.aspect_ratio() / center.aspect_ratio()).min(1.);
             let start = (1. - span) * (0.5 + slot.signum() * 0.25);
-            Image::new((texture, card.size()))
-                .uv(Rect::from_min_max(pos2(start, 0.), pos2(start + span, 1.)))
-                .corner_radius(18)
-                .paint_at(&inner, card);
-            let tint = (depth * (120. - lift * 82.)) as u8;
-            p.rect_filled(card, 18, Color32::from_black_alpha(tint));
-            p.rect_stroke(
-                card,
-                18,
+            // Project rounded strips into a shallow plane. The far edge recedes towards the outside.
+            let mut photo = Mesh::with_texture(texture);
+            let mut rim = Vec::new();
+            let mut bottom = Vec::new();
+            let radius = 18_f32.min(card.width() * 0.48);
+            let k = slot.signum() * depth * 0.075;
+            let tint = Color32::from_gray((255. - depth * (120. - lift * 82.)) as u8);
+            for j in 0..=32 {
+                let f = 0.5 - 0.5 * (std::f32::consts::PI * j as f32 / 32.).cos();
+                let x = f * card.width();
+                let z = 1. + k * (2. * f - 1.);
+                let edge = (radius - x.min(card.width() - x)).max(0.);
+                let cut = radius - (radius * radius - edge * edge).max(0.).sqrt();
+                let half = (card.height() * 0.5 - cut) * (1. - k.abs()) / z;
+                for dir in [-1., 1.] {
+                    let pt = pos2(card.left() + x, card.center().y + dir * half);
+                    if dir < 0. {
+                        rim.push(pt);
+                    } else {
+                        bottom.push(pt);
+                    }
+                    photo.vertices.push(epaint::Vertex {
+                        pos: pt,
+                        uv: pos2(
+                            start + span * f * (1. + k) / z,
+                            0.5 + dir * (0.5 - cut / card.height()),
+                        ),
+                        color: tint,
+                    });
+                }
+                if j > 0 {
+                    let i = 2 * j;
+                    photo.add_triangle(i - 2, i - 1, i);
+                    photo.add_triangle(i, i - 1, i + 1);
+                }
+            }
+            rim.extend(bottom.into_iter().rev());
+            p.add(photo);
+            p.add(Shape::closed_line(
+                rim,
                 Stroke::new(
                     1_f32,
                     Color32::from_gray(215).gamma_multiply(0.13 + lift * 0.45 + (1. - depth) * 0.1),
                 ),
-                StrokeKind::Inside,
-            );
+            ));
             let blend = ease(((depth - 0.24) / 0.5).clamp(0., 1.));
             if blend < 1. {
                 inner.set_opacity(1. - blend);
@@ -490,7 +549,7 @@ impl App {
         if !small {
             heading(
                 p,
-                c - vec2(0., h * 0.40),
+                c - vec2(0., h * 0.365),
                 LEAGUES[g.l].0,
                 12.,
                 w - 10.,
@@ -503,7 +562,7 @@ impl App {
             } else {
                 g.score(false)
             };
-            heading(
+            score_heading(
                 p,
                 c,
                 &score,
@@ -512,7 +571,7 @@ impl App {
                 Color32::WHITE,
             );
         }
-        let at = if small { c } else { c + vec2(0., h * 0.4) };
+        let at = if small { c } else { c + vec2(0., h * 0.365) };
         p.add(Shape::line(
             vec![
                 at + vec2(-dir * 2.5, -5.),
@@ -702,7 +761,7 @@ impl App {
                 format!("{} – {}", g.a.score, g.b.score)
             };
             let font = (h * 0.2).min(w * 0.43 / score.chars().count() as f32);
-            heading(
+            score_heading(
                 &p,
                 c - vec2(0., h * if g.state == 1 { 0.11 } else { 0.045 }),
                 &score,
@@ -850,4 +909,31 @@ fn banner_priority() {
     items[0].state = 2;
     items[2].state = 2;
     assert_eq!(ids(&items), ["7", "8"]);
+}
+
+#[test]
+fn spring_settles() {
+    assert_eq!(spring(0.), 1.);
+    assert!(spring(0.53) < 0.);
+    assert!(spring(0.99).abs() < 0.002);
+    assert_eq!(spring(1.), 0.);
+}
+
+// Keep very dark crests visible and limit the brightness of white kits.
+fn balanced_tint(rgb: u32) -> u32 {
+    let c = style::rgb(rgb);
+    let peak = c.r().max(c.g()).max(c.b()) as f32;
+    if peak < 12. {
+        return 0x687187;
+    }
+    let gain = (peak.clamp(125., 210.) / peak).min(3.);
+    [c.r(), c.g(), c.b()]
+        .into_iter()
+        .fold(0, |v, k| (v << 8) | ((k as f32 * gain).round() as u32))
+}
+#[test]
+fn team_tint_limits() {
+    assert_eq!(balanced_tint(0xffffff), 0xd2d2d2);
+    assert_eq!(balanced_tint(0x800040), 0x800040);
+    assert_eq!(balanced_tint(0), 0x687187);
 }

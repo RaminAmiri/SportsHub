@@ -17,17 +17,18 @@ fn button(ui: &mut Ui, icon: Icon, title: &str, side: f32) -> bool {
     let p = ui.painter();
     let c = r.center();
     let main = matches!(icon, Icon::Play | Icon::Pause);
-    if main || res.hovered() || matches!(icon, Icon::Back) {
+    let lift = ui.ctx().animate_bool_with_time(res.id, res.hovered(), 0.14);
+    if main || lift > 0. || matches!(icon, Icon::Back) {
         p.circle_filled(
             c,
-            side * 0.49,
+            side * (0.45 + 0.04 * lift),
             if main {
                 Color32::WHITE
             } else {
-                if res.hovered() {
-                    Color32::from_white_alpha(48)
+                if !matches!(icon, Icon::Back) {
+                    Color32::from_white_alpha((24. * lift) as u8)
                 } else {
-                    Color32::from_black_alpha(135)
+                    Color32::from_black_alpha(135 + (55. * lift) as u8)
                 }
             },
         );
@@ -233,7 +234,7 @@ impl App {
                 title.into(),
                 FontId::new(
                     if compact { 15. } else { 20. },
-                    FontFamily::Name("Display".into()),
+                    FontFamily::Name("Medium".into()),
                 ),
                 Color32::WHITE,
             );
@@ -249,7 +250,7 @@ impl App {
                     category.to_uppercase(),
                     FontId::new(
                         if compact { 10. } else { 12. },
-                        FontFamily::Name("Display".into()),
+                        FontFamily::Name("Medium".into()),
                     ),
                     self.accent(),
                 );
@@ -412,7 +413,7 @@ impl App {
                 badge.center() + vec2(6., 0.),
                 Align2::CENTER_CENTER,
                 label,
-                FontId::new(12., FontFamily::Name("Display".into())),
+                FontId::new(12., FontFamily::Name("Medium".into())),
                 Color32::WHITE,
             );
             if response
