@@ -161,6 +161,7 @@ enum Page {
     Watch,
     Settings,
 }
+mod channels;
 mod front;
 mod glass;
 mod live;
@@ -196,7 +197,7 @@ struct App {
     guide_rows: [Vec<String>; 2],
     feedback: String,
     reveal: bool,
-    search: String,
+    browser: channels::Browser,
     hide: bool,
     section: Section,
     window_size: Option<[f32; 2]>,
@@ -309,7 +310,7 @@ impl App {
             source,
             feedback: String::new(),
             reveal: false,
-            search: String::new(),
+            browser: Default::default(),
             hide: p["hide"].as_bool().unwrap_or(false),
             section: Section::General,
             window_size: None,
@@ -459,6 +460,11 @@ impl App {
                 m3u: "preview.m3u".into(),
                 ..Default::default()
             };
+        }
+        #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--channels-test") {
+            app.channels = channels::demo();
+            app.show_channels = true;
         }
         app.request_scores(false);
         app.sources();
@@ -693,6 +699,7 @@ impl App {
                     if src == self.source && self.channels.is_empty() {
                         self.fights = fights(&channels);
                         self.channels = channels;
+                        self.browser.invalidate();
                         self.refresh_source_search();
 
                         self.guide_status = "Saved guide · refreshing".into();
@@ -761,6 +768,7 @@ impl App {
                         }
                         self.fights = fights(&c);
                         self.channels = c;
+                        self.browser.invalidate();
                         self.refresh_source_search();
                     }
                     self.feedback = s;
@@ -784,6 +792,7 @@ impl App {
         }
         if self.guide_tick.elapsed().as_secs() >= 15 {
             advance(&mut self.channels, Local::now().timestamp());
+            self.browser.invalidate();
             self.guide_tick = Instant::now();
         }
         if self.refresh_minutes > 0
@@ -1038,7 +1047,7 @@ impl App {
                 self.play(i, &hits);
                 self.set_match(g);
             } else if self.source.configured() {
-                self.search.clear();
+                self.browser.reset();
                 self.show_channels = true;
             } else {
                 self.section = Section::Iptv;
@@ -1218,56 +1227,6 @@ impl App {
             self.follow(k)
         }
         self.table = table;
-    }
-    fn channel_list(&mut self, ui: &mut Ui, game: Option<&Game>) {
-        if self.channels.is_empty() {
-            ui.label("Connect Xtream Codes or M3U in Settings to watch live TV.");
-            return;
-        }
-        ui.add(
-            TextEdit::singleline(&mut self.search)
-                .margin(style::FIELD_MARGIN)
-                .hint_text("Search channels and programs")
-                .desired_width(f32::INFINITY),
-        );
-        let q = self.search.to_lowercase();
-        let hits = game.map(|g| self.matches(g)).unwrap_or_default();
-        let mut ids = hits.clone();
-        ids.extend((0..self.channels.len()).filter(|i| !hits.contains(i)));
-        ids.retain(|&i| {
-            let c = &self.channels[i];
-            q.is_empty()
-                || format!("{} {} {}", c.name, c.group, c.now)
-                    .to_lowercase()
-                    .contains(&q)
-        });
-        ScrollArea::vertical()
-            .max_height(if game.is_some() { 240. } else { f32::INFINITY })
-            .show_rows(ui, 37., ids.len(), |ui, range| {
-                for n in range {
-                    let i = ids[n];
-                    let c = &self.channels[i];
-                    let label = format!(
-                        "{}   {}      {}",
-                        if hits.contains(&i) { "★" } else { "▶" },
-                        c.name,
-                        c.now
-                    );
-                    if ui
-                        .add_sized([ui.available_width(), 36.], Button::new(label).truncate())
-                        .clicked()
-                    {
-                        if let Some(g) = game {
-                            self.pins.insert(g.id.clone(), c.name.clone());
-                            self.save_config()
-                        }
-                        self.play(i, &hits);
-                        if let Some(g) = game {
-                            self.set_match(g);
-                        }
-                    }
-                }
-            });
     }
 }
 
@@ -1552,26 +1511,34 @@ impl eframe::App for App {
         if !cinema && self.profile.is_none() && (self.show_channels || self.show_table) {
             let standings = self.show_table;
             let mut close = false;
-            let modal = Modal::new(Id::new("match-tools")).show(ctx, |ui| {
-                style::form_spacing(ui);
-                ui.set_width((ctx.screen_rect().width() - 56.).min(840.));
-                ui.set_max_height((ctx.screen_rect().height() - 70.).max(120.));
-                ui.horizontal(|ui| {
-                    ui.strong(if standings {
-                        LEAGUES[self.league].0
+            let modal = Modal::new(Id::new("match-tools"))
+                .frame(
+                    Frame::new()
+                        .fill(self.paper())
+                        .corner_radius(18)
+                        .inner_margin(16)
+                        .stroke(Stroke::new(1_f32, Color32::from_gray(60))),
+                )
+                .show(ctx, |ui| {
+                    style::form_spacing(ui);
+                    ui.set_width((ctx.screen_rect().width() - 64.).min(840.));
+                    ui.set_max_height((ctx.screen_rect().height() - 72.).clamp(170., 740.));
+                    if standings {
+                        ui.horizontal(|ui| {
+                            ui.strong(LEAGUES[self.league].0);
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                close = ui.button("Close").clicked()
+                            });
+                        });
+                        self.tables(ui);
                     } else {
-                        "Channels"
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        close = ui.button("Close").clicked()
-                    });
+                        let (dismiss, play) = self.browser.show(ui, &self.channels, self.accent());
+                        close = dismiss;
+                        if let Some(i) = play {
+                            self.play(i, &[]);
+                        }
+                    }
                 });
-                if standings {
-                    self.tables(ui)
-                } else {
-                    self.channel_list(ui, None)
-                }
-            });
             if close || modal.should_close() || !self.playing.is_empty() && !self.live.in_pip() {
                 self.show_channels = false;
                 self.show_table = false;

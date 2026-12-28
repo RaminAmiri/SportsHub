@@ -40,7 +40,7 @@ impl App {
                                 self.request_scores(false);
                             }
                             self.reveal = false;
-                            self.search.clear();
+                            self.browser.reset();
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -199,23 +199,20 @@ impl App {
                 p.rect_stroke(tv, 19, Stroke::new(1.5_f32, self.ink()), StrokeKind::Inside);
             }
             let ink = Color32::from_rgb(15, 18, 23);
-            toolbar_icon(
-                &p,
-                tv.left_center() + vec2(if icon_only { 19. } else { 23. }, 0.),
-                true,
-                ink,
-            );
-            if !icon_only {
-                p.text(
-                    tv.center() + vec2(13., 0.),
-                    Align2::CENTER_CENTER,
-                    "Channels",
-                    FontId::new(14., FontFamily::Name("Display".into())),
+            if icon_only {
+                toolbar_icon(&p, tv.center(), true, ink);
+            } else {
+                let text = p.layout_no_wrap("Channels".into(), FontId::proportional(15.), ink);
+                let start = tv.center().x - (17. + 9. + text.size().x) / 2.;
+                toolbar_icon(&p, pos2(start + 8.5, tv.center().y - 0.5), true, ink);
+                p.galley(
+                    pos2(start + 26., tv.center().y - text.size().y / 2.).round(),
+                    text,
                     ink,
                 );
             }
             if hit.clicked() {
-                self.search.clear();
+                self.browser.reset();
                 self.show_channels = true;
             }
             x += tv.width() + 10.;
