@@ -95,3 +95,6 @@ The carousel shows all live matches, then falls back to today's upcoming games w
 ### Ambient background
 
 In Settings → Appearance, choose a blend or pick three custom colours. Motion and intensity are independent of the colour theme. Still freezes the background. Switch it off for a flat canvas. Full video playback skips the background.
+
+## Portable preview
+After independent review of the exact main commit, run Windows verification manually with the preview option. Download the matching SportsHub-Preview artifact and compare its extracted file hashes with the run summary. Close SportsHub and replace only SportsHub.exe, libmpv-2.dll, LICENSE and README.md in the separate SportsHub-Preview folder. Keep profile intact between updates. It contains private settings and must never be uploaded. The first preview starts with its own empty profile. Use msi for stable releases.

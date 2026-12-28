@@ -3,6 +3,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      package:
+        description: Reviewed Windows package
+        type: choice
+        default: msi
+        options: [msi, preview]
 
 permissions:
   contents: read
@@ -57,13 +63,40 @@ jobs:
           } else {
             'Verification only. Packaging requires independent review of this exact commit and a manual run.' | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
+      - name: Prepare portable preview
+        if: steps.review.outputs.package == 'yes' && inputs.package == 'preview'
+        env:
+          SCANNED_EXE_HASH: ${{ steps.scan.outputs.sha256 }}
+        run: |
+          $payload = Join-Path $env:RUNNER_TEMP 'payload'
+          ./installer/scan.ps1 -Path $payload
+          $files = @('SportsHub.exe','libmpv-2.dll','LICENSE','README.md') | ForEach-Object {
+            Get-Item -LiteralPath (Join-Path $payload $_) -ErrorAction Stop
+          }
+          if ((Get-FileHash $files[0].FullName).Hash -ne $env:SCANNED_EXE_HASH) { throw 'Executable changed' }
+          $out = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/preview"
+          Copy-Item -LiteralPath $files.FullName -Destination $out.FullName -ErrorAction Stop
+          ./installer/scan.ps1 -Path $out.FullName
+          foreach ($file in $files) {
+            $hash = (Get-FileHash "$out/$($file.Name)" -ErrorAction Stop).Hash
+            if ($hash -ne (Get-FileHash $file.FullName).Hash) { throw 'Preview file changed' }
+            "$hash  $($file.Name)" | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          }
+      - name: Save reviewed portable preview
+        if: steps.review.outputs.package == 'yes' && inputs.package == 'preview'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: SportsHub-Preview-${{ github.sha }}
+          path: ${{ runner.temp }}/preview/
+          if-no-files-found: error
+          retention-days: 7
       - name: Package, inspect and scan MSI
-        if: steps.review.outputs.package == 'yes'
+        if: steps.review.outputs.package == 'yes' && inputs.package == 'msi'
         env:
           SCANNED_EXE_HASH: ${{ steps.scan.outputs.sha256 }}
         run: ./installer/verify-package.ps1
       - name: Save reviewed Windows installer
-        if: steps.review.outputs.package == 'yes'
+        if: steps.review.outputs.package == 'yes' && inputs.package == 'msi'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: SportsHub-Windows-${{ github.sha }}
