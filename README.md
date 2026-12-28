@@ -4,7 +4,7 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
-## Version 0.33.0
+## Version 0.34.0
 
 Settings now uses shared control heights and label columns. Buffer duration, program guide actions and automatic refresh align across pages. Related buttons and theme cards share consistent widths. Narrow layouts wrap controls when space is limited.
 
@@ -84,6 +84,6 @@ The application code in src is Rust. Build with stable Rust on Windows x64 and a
 
 The Rust interface uses egui and eframe. The separately packaged external libmpv binary is from the existing local SportsHub Windows package. The Rust match policy was adapted from the earlier local Rust module. See Cargo.lock and LICENSE. This separate Windows implementation does not include the previous Flutter application, its complete provider catalog, recording, multiview, or mobile and TV builds.
 
-### Channel browser
+### Live matches
 
-Channels opens in playlist order. Combine country, provider category and Sports filters or search by name and current program. Countries are inferred from channel prefixes and group labels. A dash means unknown. Quality labels are hidden in the browser. Original stream names and playback links are preserved.
+Today's featured match changes every six seconds. Swipe the banner, use the arrows, or click to watch. The standalone channel browser is hidden. Playback source selection is still available in the player.

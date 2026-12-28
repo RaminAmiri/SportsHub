@@ -164,9 +164,11 @@ enum Page {
 mod channels;
 mod front;
 mod glass;
+mod hero;
 mod live;
 use live::Live;
 struct App {
+    hero: hero::Carousel,
     selection: selection::Selection,
     hardware: bool,
     theme: usize,
@@ -296,6 +298,7 @@ impl App {
             page: Page::Watch,
 
             show_table: false,
+            hero: Default::default(),
             show_channels: false,
             date: today(),
             fav: selection::load_teams(&p),
@@ -905,19 +908,19 @@ impl App {
         let accent = self.accent();
         let muted = Color32::from_gray(190);
         let live = g.state == 1;
-        p.rect_filled(r, 12, self.paper());
+        p.rect_filled(r, 14, self.paper());
         if hit.hovered() {
             p.rect_filled(r, 12, Color32::from_white_alpha(12));
         }
         p.rect_stroke(
             r,
-            12,
+            14,
             Stroke::new(
                 1_f32,
                 if hit.hovered() {
                     accent
                 } else {
-                    Color32::from_white_alpha(20)
+                    Color32::from_white_alpha(5)
                 },
             ),
             StrokeKind::Inside,
@@ -1042,20 +1045,22 @@ impl App {
             }
         }
         if sportshub::is_live(g.state) && hit.clicked() {
-            let hits = self.matches(g);
-            if let Some(&i) = hits.first() {
-                self.play(i, &hits);
-                self.set_match(g);
-            } else if self.source.configured() {
-                self.browser.reset();
-                self.show_channels = true;
-            } else {
-                self.section = Section::Iptv;
-                self.page = Page::Settings;
-            }
+            self.watch_game(g);
         }
         hit.on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(g.title());
+    }
+    fn watch_game(&mut self, g: &Game) {
+        let hits = self.matches(g);
+        if let Some(&i) = hits.first() {
+            self.play(i, &hits);
+            self.set_match(g);
+        } else if self.source.configured() {
+            self.hero.missing = Some(Instant::now());
+        } else {
+            self.section = Section::Iptv;
+            self.page = Page::Settings;
+        }
     }
     fn shelf(&mut self, ui: &mut Ui, name: &str, league: Option<usize>, row: Vec<&Game>) {
         if row.is_empty() {
@@ -1084,6 +1089,14 @@ impl App {
     fn home(&mut self, ui: &mut Ui) {
         style::form_spacing(ui);
         self.filters(ui);
+        if self
+            .hero
+            .missing
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(4))
+        {
+            ui.weak("No matching stream found. Check your playlist and guide in Settings.");
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
+        }
         if self.selection.enabled.is_empty() {
             ui.label("No sports selected.");
             if ui.button("Choose sports and leagues").clicked() {
@@ -1117,10 +1130,29 @@ impl App {
             games.push(game);
         }
         self.selection.order_matches(&mut games);
+        #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--hero-test") {
+            for (n, g) in games
+                .iter_mut()
+                .filter(|g| {
+                    !g.a.logo.is_empty() && cache(&g.a.logo).exists() && cache(&g.b.logo).exists()
+                })
+                .take(3)
+                .enumerate()
+            {
+                g.state = 1;
+                g.a.score = (14 + n * 3).to_string();
+                g.b.score = "10".into();
+                g.status = "2nd • 04:32".into();
+            }
+        }
         ScrollArea::vertical()
             .id_salt(("feed", date, &self.selection.order))
             .auto_shrink(false)
             .show(ui, |ui| {
+                if date == now {
+                    self.live_banner(ui, &games);
+                }
                 if games.is_empty() && !self.busy {
                     ui.label(if self.status.contains("unavailable") {
                         "Schedule unavailable. Try Refresh in Settings."
@@ -1418,7 +1450,14 @@ impl eframe::App for App {
             }
         }
         #[cfg(debug_assertions)]
-        if std::env::args().any(|a| a == "--snapshot") && self.start.elapsed().as_secs() > 5 {
+        if std::env::args().any(|a| a == "--snapshot")
+            && self.start.elapsed().as_secs()
+                > if std::env::args().any(|a| a == "--rotation-test") {
+                    9
+                } else {
+                    5
+                }
+        {
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(Default::default()));
             {
                 for ev in ctx.input(|i| i.events.clone()) {

@@ -32,6 +32,7 @@ pub fn list(v: &V) -> impl Iterator<Item = &V> {
 }
 #[derive(Clone, Default, Debug)]
 pub struct Team {
+    pub tint: Option<u32>,
     pub id: String,
     pub name: String,
     pub code: String,
@@ -58,6 +59,9 @@ pub fn team(c: &V) -> Team {
     let t = &c["team"];
     let logo = best_logo(t).unwrap_or_default().to_string();
     Team {
+        tint: t["color"]
+            .as_str()
+            .and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok()),
         id: text(&t["id"]),
         name: text(&t["displayName"]),
         code: text(&t["abbreviation"]),
@@ -123,6 +127,7 @@ fn athlete(c: &V, tennis: bool) -> Option<Team> {
         String::new()
     };
     Some(Team {
+        tint: None,
         id,
         code: name.split_whitespace().last()?.chars().take(11).collect(),
         name,

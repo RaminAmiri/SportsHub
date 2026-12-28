@@ -118,12 +118,12 @@ impl App {
         let now = today();
         let current = self.date == now;
         let accent = self.accent();
-        let channels = self.source.configured();
+
         let available = ui.available_width();
         let compact = available < 360.;
 
         let width = if compact { 180. } else { 202. };
-        let icon_only = available < width + 161. + if current { 0. } else { 70. };
+
         let (row, _) = ui.allocate_exact_size(vec2(available, 44.), Sense::hover());
         let pill = |x: f32, w: f32| {
             Rect::from_center_size(pos2(row.left() + x + w / 2., row.center().y), vec2(w, 38.))
@@ -185,37 +185,6 @@ impl App {
         if next != self.date {
             self.date = next;
             self.refresh();
-        }
-        if channels {
-            let tv = pill(x, if icon_only { 38. } else { 121. });
-            let hit = toolbar_button(ui, tv, "Channels").on_hover_text("Browse channels");
-            let color = if hit.is_pointer_button_down_on() {
-                accent.gamma_multiply(0.8)
-            } else {
-                accent
-            };
-            p.rect_filled(tv, 19, color);
-            if hit.hovered() || hit.has_focus() {
-                p.rect_stroke(tv, 19, Stroke::new(1.5_f32, self.ink()), StrokeKind::Inside);
-            }
-            let ink = Color32::from_rgb(15, 18, 23);
-            if icon_only {
-                toolbar_icon(&p, tv.center(), true, ink);
-            } else {
-                let text = p.layout_no_wrap("Channels".into(), FontId::proportional(15.), ink);
-                let start = tv.center().x - (17. + 9. + text.size().x) / 2.;
-                toolbar_icon(&p, pos2(start + 8.5, tv.center().y - 0.5), true, ink);
-                p.galley(
-                    pos2(start + 26., tv.center().y - text.size().y / 2.).round(),
-                    text,
-                    ink,
-                );
-            }
-            if hit.clicked() {
-                self.browser.reset();
-                self.show_channels = true;
-            }
-            x += tv.width() + 10.;
         }
         let status = if x + 18. <= available {
             pill(x, 18.)
