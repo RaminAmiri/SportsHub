@@ -42,6 +42,12 @@ struct Background {
     crests: [Option<TextureId>; 2],
     aspect: u32,
 }
+fn text_shade(y: f32) -> f32 {
+    // Keep the crests bright through the middle, with softer light beneath both text bands.
+    let t = ((y - 0.12) / 0.23).clamp(0., 1.);
+    let b = ((y - 0.49) / 0.18).clamp(0., 1.);
+    0.44 + 0.56 * t * t * (3. - 2. * t) - 0.57 * b * b * (3. - 2. * b)
+}
 fn backdrop_pixels(key: &Background, logos: [Option<&ColorImage>; 2]) -> ColorImage {
     // Sample premultiplied crests into the banner at a constant visual scale.
     let width = 320;
@@ -66,7 +72,7 @@ fn backdrop_pixels(key: &Background, logos: [Option<&ColorImage>; 2]) -> ColorIm
         let y = j as f32 / height as f32;
         let base = colors[usize::from(x > 0.5)];
         let edge = ((x - 0.5).abs() * 3.6).min(1.);
-        let fade = edge * (1. - 0.82 * y.powi(3)) * (0.65 + 0.35 * (y * 6.).min(1.));
+        let fade = edge * (1. - 0.82 * y.powi(3)) * text_shade(y);
         let channel = |k: usize, floor: f32| {
             let ink = base.to_array()[k] as f32;
             let wash = (ink * 0.46 + 18.) * (1. - pixel[3] as f32 / 480.);
@@ -254,6 +260,11 @@ impl App {
         }
         self.slide(&inner, r.translate(vec2(offset, 0.)), live[index]);
         let p = ui.painter();
+        let engaged = ui.rect_contains_pointer(r) || hit.dragged() || hit.has_focus();
+        let reveal =
+            ui.ctx()
+                .animate_bool_with_time(ui.id().with("banner-controls"), engaged, 0.24);
+        let visibility = 0.12 + 0.88 * reveal;
         for (center, dir, hover) in buttons {
             let opacity = ui.ctx().animate_bool_with_time(
                 ui.id().with(("arrow-hover", dir as i32)),
@@ -270,7 +281,7 @@ impl App {
                 ],
                 Stroke::new(
                     1.7_f32,
-                    Color32::from_white_alpha((120. + 135. * opacity) as u8),
+                    Color32::from_gray((160. + 95. * opacity) as u8).gamma_multiply(visibility),
                 ),
             ));
         }
@@ -288,15 +299,17 @@ impl App {
                 p.rect_filled(
                     bar,
                     2,
-                    Color32::from_gray(if i == index % segments { 110 } else { 64 }),
+                    Color32::from_gray(if i == index % segments { 117 } else { 84 })
+                        .gamma_multiply(visibility),
                 );
                 if i == index % segments {
                     let mut fill = bar;
                     fill.set_width((elapsed * bar.width()).max(3.));
-                    p.rect_filled(fill, 2, self.accent());
+                    p.rect_filled(fill, 2, self.accent().gamma_multiply(visibility));
                 }
             }
-            ui.ctx().request_repaint_after(Duration::from_millis(60));
+            ui.ctx()
+                .request_repaint_after(Duration::from_millis(if engaged { 40 } else { 180 }));
         }
         if hit.clicked() && self.hero.motion.is_none() {
             self.watch_game(live[index]);
@@ -345,10 +358,29 @@ impl App {
             p.galley(pos.round(), gal, color);
         };
         let font = if small { 12. } else { 15. };
+        let mut league_x = x + 64.;
+        if let Some(url) = self.leagues.get(&g.l).filter(|s| !s.is_empty()).cloned() {
+            let side = if small { 20. } else { 26. };
+            let ready = self
+                .logos
+                .get(&(
+                    url.clone(),
+                    physical_size(side, ui.ctx().pixels_per_point()),
+                ))
+                .is_some_and(Option::is_some);
+            self.artwork(
+                ui,
+                &url,
+                Rect::from_center_size(pos2(league_x + side * 0.5, top.y), Vec2::splat(side)),
+            );
+            if ready {
+                league_x += side + 7.;
+            }
+        }
         line(
-            pos2(x + 64., top.y),
+            pos2(league_x, top.y),
             league,
-            w * 0.51 - 80.,
+            w * 0.52 - (league_x - r.left()),
             false,
             font,
             Color32::WHITE,
@@ -359,7 +391,7 @@ impl App {
             w * 0.45 - 15.,
             true,
             font,
-            Color32::from_gray(213),
+            Color32::from_gray(244),
         );
         if g.b.name.is_empty() {
             heading(
@@ -418,7 +450,7 @@ impl App {
                 let summary = p.layout_no_wrap(
                     detail,
                     FontId::proportional(if small { 11. } else { 14. }),
-                    Color32::from_gray(211),
+                    Color32::from_gray(235),
                 );
                 if summary.size().x < w * 0.30 {
                     p.galley(
@@ -449,7 +481,7 @@ impl App {
                     &g.status,
                     if small { 11. } else { 14. },
                     w * 0.33,
-                    Color32::LIGHT_GRAY,
+                    Color32::from_gray(238),
                 );
             }
         }
@@ -505,4 +537,12 @@ fn backdrop_uses_actual_crests_on_each_side() {
     let b = img[(268, 36)];
     assert!(a.r() > a.b() && b.b() > b.r());
     assert!(img[(160, 36)].r() < a.r());
+}
+
+#[test]
+fn text_bands_protect_contrast() {
+    assert!(text_shade(0.115) < 0.5);
+    assert!(text_shade(0.69) < 0.5);
+    assert!(text_shade(0.795) < 0.5);
+    assert!(text_shade(0.42) > 0.99);
 }
