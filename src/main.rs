@@ -175,6 +175,7 @@ struct App {
     theme: usize,
     ambient: ambient::Ambient,
     phase: f32,
+    featured_colors: Option<[u32; 2]>,
     active_theme: Option<usize>,
     diagnostics: bool,
     first_frame: Option<u128>,
@@ -237,6 +238,8 @@ impl App {
         for (family, name) in [
             ("Body", "segoeui.ttf"),
             ("Display", "segoeuib.ttf"),
+            ("Medium", "seguisb.ttf"),
+            ("Score", "bahnschrift.ttf"),
             ("Icons", "segmdl2.ttf"),
         ] {
             let mut faces = fonts.families[&FontFamily::Proportional].clone();
@@ -268,7 +271,7 @@ impl App {
                 .insert(TextStyle::Body, FontId::proportional(14.));
             s.text_styles.insert(
                 TextStyle::Heading,
-                FontId::new(22., FontFamily::Name("Display".into())),
+                FontId::new(20., FontFamily::Name("Medium".into())),
             );
         });
         let _ = fs::create_dir_all(dir());
@@ -288,6 +291,7 @@ impl App {
             hardware: p["hardware"].as_bool().unwrap_or(true),
             ambient: ambient::Ambient::load(&p["ambient"], p["theme"] == 4),
             phase: 0.,
+            featured_colors: None,
             theme: p["theme"].as_u64().unwrap_or(0).min(4) as usize,
             active_theme: None,
             diagnostics: std::env::args().any(|a| a == "--startup-check"),
@@ -913,36 +917,54 @@ impl App {
         hits.sort_by_key(|x| -x.0);
         hits.into_iter().map(|x| x.1).collect()
     }
-    fn poster(&mut self, ui: &mut Ui, g: &Game, w: f32) {
-        let (r, hit) = ui.allocate_exact_size(vec2(w, 136.), Sense::click());
+    fn poster(&mut self, ui: &mut Ui, g: &Game, w: f32, grouped: bool) {
+        let (r, hit) = ui.allocate_exact_size(vec2(w, 144.), Sense::click());
         if !ui.is_rect_visible(r) {
             return;
         }
+        let hover = ui.ctx().animate_bool_with_time(hit.id, hit.hovered(), 0.16);
+        let press = ui.ctx().animate_bool_with_time(
+            hit.id.with("press"),
+            hit.is_pointer_button_down_on(),
+            0.09,
+        );
+        let r = r.expand2(r.size() * (0.014 * hover - 0.012 * press));
         let p = ui.painter_at(r);
         let accent = self.accent();
-        let muted = Color32::from_gray(190);
+        let muted = Color32::from_gray(191);
         let live = g.state == 1;
-        p.rect_filled(r, 14, self.paper());
-        if hit.hovered() {
-            p.rect_filled(r, 12, Color32::from_white_alpha(12));
-        }
+        let fav = self.favorite(g);
+        p.rect_filled(r, 16, Color32::from_rgba_unmultiplied(10, 12, 17, 145));
+        p.rect_filled(
+            r,
+            16,
+            Color32::from_white_alpha((if g.state == 2 { 2 } else { 4 }) + (hover * 5.) as u8),
+        );
         p.rect_stroke(
             r,
-            14,
+            16,
             Stroke::new(
                 1_f32,
-                if hit.hovered() {
-                    accent
+                if fav {
+                    accent.gamma_multiply(0.6)
                 } else {
-                    Color32::from_white_alpha(5)
+                    Color32::from_white_alpha(6 + (hover * 22.) as u8)
                 },
             ),
             StrokeKind::Inside,
         );
+        p.hline(
+            r.left() + 17. ..=r.right() - 17.,
+            r.top() + 0.6,
+            Stroke::new(1_f32, Color32::from_white_alpha(5)),
+        );
         let x = r.center().x;
         let y = r.top();
         let text = |pos: Pos2, align: Align2, s: &str, size: f32, width: f32, color: Color32| {
-            let font = FontId::proportional(size);
+            let font = FontId::new(
+                size,
+                FontFamily::Name(if size >= 17. { "Score" } else { "Medium" }.into()),
+            );
             let gal = p.layout_no_wrap(s.into(), font.clone(), color);
             let gal = if gal.size().x > width {
                 let mut job =
@@ -956,28 +978,49 @@ impl App {
             };
             p.galley(align.anchor_size(pos, gal.size()).min, gal, color);
         };
-        let mut left = r.left() + 12.;
-        if let Some(url) = self.leagues.get(&g.l).cloned() {
-            self.artwork(
-                ui,
-                &url,
-                Rect::from_center_size(pos2(left + 9., y + 18.), Vec2::splat(18.)),
+        let mut left = r.left() + 13.;
+        if fav {
+            p.text(
+                pos2(left, y + 18.),
+                Align2::LEFT_CENTER,
+                "★",
+                FontId::proportional(14.),
+                accent,
             );
-            left += 24.;
+            left += 18.;
         }
+        if !grouped {
+            if let Some(url) = self.leagues.get(&g.l).cloned() {
+                self.artwork(
+                    ui,
+                    &url,
+                    Rect::from_center_size(pos2(left + 9., y + 18.), Vec2::splat(18.)),
+                );
+                left += 24.;
+            }
+        }
+        let minutes = (g.start.timestamp() - Local::now().timestamp() + 59) / 60;
+        let soon = g.state == 0 && (1..=60).contains(&minutes);
         let tag = match g.state {
             1 => "LIVE".to_owned(),
             2 => "Final".to_owned(),
+            _ if soon => format!("In {minutes} min"),
+            _ if g.day() == today() => String::new(),
             _ => g.start.format("%a %d %b").to_string(),
         };
-        text(
-            pos2(left, y + 18.),
-            Align2::LEFT_CENTER,
-            LEAGUES[g.l].0,
-            12.,
-            r.right() - left - 92.,
-            muted,
-        );
+        if !grouped {
+            text(
+                pos2(left, y + 18.),
+                Align2::LEFT_CENTER,
+                LEAGUES[g.l].0,
+                12.,
+                r.right() - left - 92.,
+                muted,
+            );
+        }
+        if live {
+            p.circle_filled(pos2(r.right() - 46., y + 18.), 3., style::rgb(0xff5353));
+        }
         text(
             pos2(r.right() - 12., y + 18.),
             Align2::RIGHT_CENTER,
@@ -986,6 +1029,8 @@ impl App {
             80.,
             if live {
                 Color32::from_rgb(255, 100, 100)
+            } else if soon {
+                accent
             } else {
                 muted
             },
@@ -1010,7 +1055,7 @@ impl App {
         } else {
             for (t, dir) in [(&g.a, -1.), (&g.b, 1.)] {
                 let cx = x + dir * w * 0.325;
-                let center = pos2(cx, y + 68.);
+                let center = pos2(cx, y + 71.);
                 let pixels = physical_size(48., ui.ctx().pixels_per_point());
                 if !matches!(self.logos.get(&(t.logo.clone(), pixels)), Some(Some(_))) {
                     let initials: String = t
@@ -1019,17 +1064,13 @@ impl App {
                         .filter_map(|word| word.chars().next())
                         .take(2)
                         .collect();
-                    p.circle_filled(center, 22., Color32::from_white_alpha(16));
+                    p.circle_filled(center, 22., Color32::from_white_alpha(5));
                     text(center, Align2::CENTER_CENTER, &initials, 15., 40., muted);
                 }
                 self.logo(ui, t, center, 48.);
-                let name = if t.code.is_empty() || t.name.chars().count() < 13 {
-                    &t.name
-                } else {
-                    &t.code
-                };
+                let name = if t.code.is_empty() { &t.name } else { &t.code };
                 text(
-                    pos2(cx, y + 112.),
+                    pos2(cx, y + 118.),
                     Align2::CENTER_CENTER,
                     name,
                     13.,
@@ -1038,21 +1079,42 @@ impl App {
                 );
             }
             let score = g.score(self.hide);
-            let size = (w * 0.65 / score.chars().count().max(1) as f32).clamp(11., 22.);
+            let mut flash = false;
+            if live && !self.hide {
+                let now = ui.input(|i| i.time);
+                let key = Id::new(("live-score", g.l, &g.id));
+                flash = ui.ctx().data_mut(|d| {
+                    let state = d.get_temp_mut_or_insert_with(key, || (score.clone(), -10_f64));
+                    if state.0 != score {
+                        *state = (score.clone(), now);
+                    }
+                    now - state.1 < 0.85
+                });
+                if flash {
+                    ui.ctx().request_repaint_after(Duration::from_millis(60));
+                }
+            }
+            let size = (w * 0.74 / score.chars().count().max(1) as f32).clamp(11., 26.);
             text(
-                pos2(x, y + 66.),
+                pos2(x, y + if live && !self.hide { 63. } else { 71. }),
                 Align2::CENTER_CENTER,
                 &score,
                 size,
                 w * 0.65 - 52.,
-                if live { accent } else { Color32::WHITE },
+                if flash {
+                    accent
+                } else if g.state == 2 {
+                    muted
+                } else {
+                    Color32::WHITE
+                },
             );
             if live && !self.hide {
                 text(
-                    pos2(x, y + 89.),
+                    pos2(x, y + 90.),
                     Align2::CENTER_CENTER,
                     &g.status,
-                    11.,
+                    12.,
                     w * 0.65 - 48.,
                     muted,
                 );
@@ -1061,8 +1123,12 @@ impl App {
         if sportshub::is_live(g.state) && hit.clicked() {
             self.watch_game(g);
         }
-        hit.on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(g.title());
+        hit.on_hover_cursor(if live {
+            CursorIcon::PointingHand
+        } else {
+            CursorIcon::Default
+        })
+        .on_hover_text(g.title());
     }
     fn watch_game(&mut self, g: &Game) {
         let hits = self.matches(g);
@@ -1080,21 +1146,103 @@ impl App {
         if row.is_empty() {
             return;
         }
-        ui.add_space(10.);
-        ui.horizontal_wrapped(|ui| {
-            ui.heading(name);
-            ui.weak(row.len().to_string());
+        ui.add_space(3.);
+        let w = (ui.available_width() - 10.).clamp(210., 278.);
+        let overflow = row.len() as f32 * (w + 12.) > ui.available_width();
+        let visible = ui.rect_contains_pointer(Rect::from_min_size(
+            ui.cursor().min,
+            vec2(ui.available_width(), 188.),
+        ));
+        let mut step = 0.;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.;
+            if let Some(l) = league {
+                if let Some(url) = self.leagues.get(&l).cloned() {
+                    let (r, _) = ui.allocate_exact_size(Vec2::splat(23.), Sense::hover());
+                    if ui.is_rect_visible(r) {
+                        self.artwork(ui, &url, r);
+                    }
+                }
+            } else {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(16.), Sense::hover());
+                let p = ui.painter();
+                if name == "Live now" {
+                    p.circle_filled(
+                        r.center(),
+                        8.,
+                        Color32::from_rgba_unmultiplied(255, 70, 70, 35),
+                    );
+                    p.circle_filled(r.center(), 4., style::rgb(0xff5050));
+                } else if name == "My teams" {
+                    p.text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        "★",
+                        FontId::proportional(16.),
+                        self.accent(),
+                    );
+                } else {
+                    p.circle_stroke(r.center(), 7., Stroke::new(1.4_f32, self.accent()));
+                    p.add(Shape::line(
+                        vec![
+                            r.center() - vec2(0., 4.),
+                            r.center(),
+                            r.center() + vec2(3., 1.),
+                        ],
+                        Stroke::new(1.4_f32, self.accent()),
+                    ));
+                }
+            }
+            ui.add(Label::new(RichText::new(name).heading()).truncate());
+            let (badge, _) = ui.allocate_exact_size(vec2(32., 20.), Sense::hover());
+            let p = ui.painter().clone();
+            p.rect_filled(badge, 10, Color32::from_white_alpha(5));
+            p.text(
+                badge.center(),
+                Align2::CENTER_CENTER,
+                row.len(),
+                FontId::proportional(12.),
+                Color32::from_gray(205),
+            );
+            ui.set_min_height(32.);
+            ui.spacing_mut().item_spacing.x = 6.;
+            let room = ui.available_width();
+            if room > 72. {
+                let (line, _) = ui.allocate_exact_size(vec2(room - 72., 1.), Sense::hover());
+                for i in 0..12 {
+                    let x = line.left() + i as f32 * line.width() / 12.;
+                    p.hline(
+                        x..=x + line.width() / 12.,
+                        line.center().y,
+                        Stroke::new(1_f32, Color32::from_white_alpha(6 - i / 2)),
+                    );
+                }
+                if overflow && visible {
+                    for (label, dir) in [("‹", 1.), ("›", -1.)] {
+                        if ui
+                            .add_sized([26., 26.], Button::new(label).small())
+                            .clicked()
+                        {
+                            step = dir * (w + 12.);
+                        }
+                    }
+                }
+            }
         });
-        let w = (ui.available_width() - 8.).clamp(222., 280.);
         ScrollArea::horizontal()
             .id_salt(("posters", self.date, name, league, &self.selection.order))
-            .max_height(144.)
+            .max_height(158.)
             .auto_shrink([false, true])
             .show(ui, |ui| {
+                if step != 0. {
+                    ui.scroll_with_delta(vec2(step, 0.));
+                }
+                ui.add_space(3.);
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.;
+                    ui.add_space(5.);
+                    ui.spacing_mut().item_spacing.x = 12.;
                     for g in row {
-                        self.poster(ui, g, w);
+                        self.poster(ui, g, w, league.is_some());
                     }
                 });
                 ui.add_space(6.);
@@ -1102,7 +1250,9 @@ impl App {
     }
     fn home(&mut self, ui: &mut Ui) {
         style::form_spacing(ui);
-        self.filters(ui);
+        if ui.ctx().screen_rect().width() < 800. {
+            self.filters(ui);
+        }
         if self
             .hero
             .missing
@@ -1172,6 +1322,31 @@ impl App {
             .id_salt(("feed", date, &self.selection.order))
             .auto_shrink(false)
             .show(ui, |ui| {
+                if let Some((start, dir)) = ui
+                    .ctx()
+                    .data(|d| d.get_temp::<(f64, f32)>(Id::new("date-motion")))
+                {
+                    let left = 1. - ((ui.input(|i| i.time) - start) / 0.23).clamp(0., 1.) as f32;
+                    if left > 0. {
+                        ui.multiply_opacity(1. - left * 0.65);
+                        ui.add_space(8. * left * left * dir);
+                        ui.ctx().request_repaint();
+                    }
+                }
+                if games.is_empty() && self.busy {
+                    let t = ui.input(|i| i.time) as f32;
+                    for i in 0..3 {
+                        let (r, _) = ui
+                            .allocate_exact_size(vec2(ui.available_width(), 110.), Sense::hover());
+                        ui.painter().rect_filled(
+                            r,
+                            16,
+                            Color32::from_white_alpha((4. + 2. * (t * 4. + i as f32).sin()) as u8),
+                        );
+                    }
+                    ui.ctx().request_repaint_after(Duration::from_millis(50));
+                }
+                self.featured_colors = None;
                 if date == now {
                     self.match_banner(ui, &games);
                 }
@@ -1505,7 +1680,8 @@ impl eframe::App for App {
                 Color32::BLACK,
             );
         } else {
-            self.ambient.paint(ctx, self.base(), &mut self.phase);
+            self.ambient
+                .paint(ctx, self.base(), &mut self.phase, self.featured_colors);
         }
         if !cinema {
             self.window_strip(ctx);

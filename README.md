@@ -4,7 +4,9 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
-## Version 0.39.0
+## Version 0.40.0
+
+Matches has a compact header, animated score cards and league shelves. Enable Adaptive ambient in Appearance to follow the featured teams. Your manual palette is preserved.
 
 Settings now uses shared control heights and label columns. Buffer duration, program guide actions and automatic refresh align across pages. Related buttons and theme cards share consistent widths. Narrow layouts wrap controls when space is limited.
 

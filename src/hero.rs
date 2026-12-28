@@ -68,7 +68,7 @@ impl Deck {
             area.center() + vec2(slot.signum() * x, 0.),
             vec2(
                 self.main + (self.side - self.main) * depth,
-                area.height() * (1. - 0.145 * depth),
+                area.height() * (1. - 0.18 * depth),
             ),
         )
     }
@@ -224,7 +224,7 @@ impl App {
             });
         let width = ui.available_width();
         let height = (width * 0.275)
-            .clamp(224., 330.)
+            .clamp(224., 360.)
             .min((ui.ctx().screen_rect().height() * 0.47).max(187.));
         let (r, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         if !ui.is_rect_visible(r) {
@@ -315,8 +315,50 @@ impl App {
             }
         }
         let p = ui.painter_at(r);
-        let visibility = 0.12 + 0.88 * reveal;
-        let size = (height * 0.35).min(deck.main * 0.165);
+        let featured_game = featured[index];
+        let mark_size = physical_size(
+            (height * 0.375).min(deck.main * 0.165),
+            ui.ctx().pixels_per_point(),
+        );
+        let color = |team: &Team, fallback: u32| {
+            if let Some(tint) = team.tint {
+                return tint;
+            }
+            let Some(Some((tex, _, img))) = self.logos.get(&(team.logo.clone(), mark_size)) else {
+                return fallback;
+            };
+            ui.ctx().data_mut(|d| {
+                *d.get_temp_mut_or_insert_with(Id::new(("crest-color", tex.id())), || {
+                    let mut bins = [(0u32, [0u32; 3]); 64];
+                    for pixel in img.pixels.iter().step_by((img.pixels.len() / 1600).max(1)) {
+                        if pixel.a() < 200 {
+                            continue;
+                        }
+                        let rgb = [pixel.r(), pixel.g(), pixel.b()];
+                        if rgb.iter().max().unwrap() - rgb.iter().min().unwrap() < 35 {
+                            continue;
+                        }
+                        let idx = rgb.iter().fold(0usize, |a, c| a * 4 + (*c as usize / 64));
+                        bins[idx].0 += 1;
+                        for (sum, c) in bins[idx].1.iter_mut().zip(rgb) {
+                            *sum += c as u32;
+                        }
+                    }
+                    let (n, sum) = bins.into_iter().max_by_key(|b| b.0).unwrap();
+                    if n == 0 {
+                        fallback
+                    } else {
+                        sum.into_iter().fold(0, |v, c| (v << 8) + (c / n))
+                    }
+                })
+            })
+        };
+        self.featured_colors = Some([
+            color(&featured_game.a, 0x205da1),
+            color(&featured_game.b, 0x614493),
+        ]);
+        let visibility = 0.32 + 0.68 * reveal;
+        let size = (height * 0.375).min(deck.main * 0.165);
         for n in -2..=2 {
             if count == 1 && n != 0 {
                 continue;
@@ -348,7 +390,7 @@ impl App {
                 .uv(Rect::from_min_max(pos2(start, 0.), pos2(start + span, 1.)))
                 .corner_radius(18)
                 .paint_at(&inner, card);
-            let tint = (depth * (92. - lift * 64.)) as u8;
+            let tint = (depth * (120. - lift * 82.)) as u8;
             p.rect_filled(card, 18, Color32::from_black_alpha(tint));
             p.rect_stroke(
                 card,
@@ -485,7 +527,7 @@ impl App {
         let h = r.height();
         let small = w < 620.;
         let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(r));
-        let size = (h * 0.35).min(w * 0.165);
+        let size = (h * 0.375).min(w * 0.165);
 
         let c = r.center();
         let top = r.center_top() + vec2(0., h * 0.115);
@@ -499,6 +541,12 @@ impl App {
         let pill = Rect::from_center_size(pos2(x + 27., top.y), vec2(54., 22.));
         if g.state == 1 {
             p.rect_filled(pill, 11, style::rgb(0xc62f43));
+            let pulse = ui.input(|i| (i.time * 3.).sin() as f32);
+            p.circle_filled(
+                pill.left_center() + vec2(11., 0.),
+                5. + pulse,
+                Color32::from_white_alpha(60),
+            );
             p.circle_filled(pill.left_center() + vec2(11., 0.), 3., Color32::WHITE);
             heading(
                 &p,
@@ -653,7 +701,7 @@ impl App {
             } else {
                 format!("{} – {}", g.a.score, g.b.score)
             };
-            let font = (h * 0.18).min(w * 0.43 / score.chars().count() as f32);
+            let font = (h * 0.2).min(w * 0.43 / score.chars().count() as f32);
             heading(
                 &p,
                 c - vec2(0., h * if g.state == 1 { 0.11 } else { 0.045 }),
@@ -700,6 +748,15 @@ impl App {
                 if small { 30. } else { 38. },
             ),
         );
+        if ui.rect_contains_pointer(play) {
+            for i in 1..=6 {
+                p.rect_filled(
+                    play.expand(i as f32 * 1.5),
+                    25,
+                    self.accent().gamma_multiply(0.042),
+                );
+            }
+        }
         p.rect_filled(play, 19, self.accent());
         let ink = style::rgb(0x10141b);
         let at = play.left_center() + vec2(if small { 18. } else { 25. }, 0.);

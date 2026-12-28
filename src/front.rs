@@ -5,73 +5,119 @@ impl App {
             .show_separator_line(false)
             .frame(Frame::NONE.inner_margin(Margin::symmetric(10, 3)))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().button_padding = vec2(7., 2.);
-                    ui.spacing_mut().item_spacing.x = 6.;
-
-                    for (page, label) in [(Page::Watch, "Matches"), (Page::Settings, "Settings")] {
-                        let active = page == self.page;
-                        let (r, hit) = ui.allocate_exact_size(vec2(70., 31.), Sense::click());
-                        let color = if active || hit.hovered() {
+                let wide = ui.available_width() >= 780.;
+                let (bar, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 50.), Sense::hover());
+                let c = pos2(
+                    if wide {
+                        bar.center().x
+                    } else {
+                        bar.left() + 87.
+                    },
+                    bar.center().y,
+                );
+                let nav = Rect::from_center_size(c, vec2(168., 38.));
+                let p = ui.painter().clone();
+                p.rect_filled(nav, 19, Color32::from_white_alpha(3));
+                p.rect_stroke(
+                    nav,
+                    19,
+                    Stroke::new(1_f32, Color32::from_white_alpha(7)),
+                    StrokeKind::Inside,
+                );
+                let t = ctx.animate_bool_with_time(
+                    Id::new("settings-tab"),
+                    self.page == Page::Settings,
+                    0.17,
+                );
+                p.rect_filled(
+                    Rect::from_center_size(c + vec2(81. * (t - 0.5), 0.), vec2(81., 32.)),
+                    16,
+                    Color32::from_white_alpha(11),
+                );
+                let date_end = if wide && self.page == Page::Watch {
+                    let rect = Rect::from_min_size(bar.min + vec2(4., 3.), vec2(302., 44.));
+                    self.filters(
+                        &mut ui.new_child(
+                            UiBuilder::new()
+                                .max_rect(rect)
+                                .layout(Layout::top_down(Align::Min)),
+                        ),
+                    );
+                    bar.left() + if self.date == today() { 238. } else { 306. }
+                } else {
+                    bar.left()
+                };
+                for (i, (page, label)) in [(Page::Watch, "Matches"), (Page::Settings, "Settings")]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let active = page == self.page;
+                    let r = Rect::from_center_size(
+                        c + vec2(81. * (i as f32 - 0.5), 0.),
+                        vec2(81., 32.),
+                    );
+                    let hit = toolbar_button(ui, r, label);
+                    p.text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        label,
+                        FontId::new(14., FontFamily::Name("Medium".into())),
+                        if active || hit.hovered() {
                             self.ink()
                         } else {
-                            Color32::from_gray(170)
-                        };
-                        ui.painter().text(
-                            r.center(),
-                            Align2::CENTER_CENTER,
-                            label,
-                            FontId::proportional(15.),
-                            color,
-                        );
-                        if active {
-                            ui.painter().line_segment(
-                                [
-                                    r.left_bottom() + vec2(6., 0.),
-                                    r.right_bottom() - vec2(6., 0.),
-                                ],
-                                Stroke::new(2f32, self.ink()),
-                            );
+                            Color32::from_gray(181)
+                        },
+                    );
+                    if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() && !active {
+                        self.page = page;
+                        if page == Page::Watch && self.selection.dirty {
+                            self.selection.dirty = false;
+                            self.request_scores(false);
                         }
-                        if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() && !active {
-                            self.page = page;
-                            if page == Page::Watch && self.selection.dirty {
-                                self.selection.dirty = false;
-                                self.request_scores(false);
-                            }
-                            self.reveal = false;
-                            self.browser.reset();
-                        }
+                        self.reveal = false;
+                        self.browser.reset();
                     }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        for (i, col) in [0xff605c, 0xffbd44, 0x36ce59].iter().enumerate() {
-                            let (r, hit) = ui.allocate_exact_size(vec2(15., 21.), Sense::click());
-                            ui.painter()
-                                .circle_filled(r.center(), 5.5, style::rgb(*col));
-                            if hit.clicked() {
-                                ctx.send_viewport_cmd(match i {
-                                    0 => ViewportCommand::Close,
-                                    1 => ViewportCommand::Minimized(true),
-                                    _ => ViewportCommand::Maximized(
-                                        !ctx.input(|i| i.viewport().maximized.unwrap_or(false)),
-                                    ),
-                                })
-                            }
-                        }
-                        let drag = ui.allocate_response(
-                            vec2(ui.available_width(), 22.),
-                            Sense::click_and_drag(),
-                        );
-                        if drag.drag_started() {
-                            ctx.send_viewport_cmd(ViewportCommand::StartDrag)
-                        }
-                        if drag.double_clicked() {
-                            ctx.send_viewport_cmd(ViewportCommand::Maximized(
+                }
+                for (i, col) in [0xff605c, 0xffbd44, 0x36ce59].iter().enumerate() {
+                    let r = Rect::from_center_size(
+                        pos2(bar.right() - 10. - i as f32 * 21., c.y),
+                        vec2(20., 30.),
+                    );
+                    let hit = ui.interact(r, ui.id().with(("window", i)), Sense::click());
+                    ui.painter()
+                        .circle_filled(r.center(), 5.5, style::rgb(*col));
+                    if hit.clicked() {
+                        ctx.send_viewport_cmd(match i {
+                            0 => ViewportCommand::Close,
+                            1 => ViewportCommand::Minimized(true),
+                            _ => ViewportCommand::Maximized(
                                 !ctx.input(|i| i.viewport().maximized.unwrap_or(false)),
-                            ))
-                        }
-                    });
-                });
+                            ),
+                        })
+                    }
+                }
+                for (i, (a, b)) in [(date_end, nav.left()), (nav.right(), bar.right() - 65.)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    if b <= a {
+                        continue;
+                    }
+                    let drag = ui.interact(
+                        Rect::from_min_max(pos2(a, bar.top()), pos2(b, bar.bottom())),
+                        ui.id().with(("drag", i)),
+                        Sense::click_and_drag(),
+                    );
+                    if drag.drag_started() {
+                        ctx.send_viewport_cmd(ViewportCommand::StartDrag)
+                    }
+                    if drag.double_clicked() {
+                        ctx.send_viewport_cmd(ViewportCommand::Maximized(
+                            !ctx.input(|i| i.viewport().maximized.unwrap_or(false)),
+                        ))
+                    }
+                }
             });
     }
 }
@@ -130,11 +176,11 @@ impl App {
         };
         let p = ui.painter().clone();
         let date = pill(0., width);
-        p.rect_filled(date, 19, self.paper());
+        p.rect_filled(date, 19, Color32::from_white_alpha(3));
         p.rect_stroke(
             date,
             19,
-            Stroke::new(1_f32, Color32::from_gray(65)),
+            Stroke::new(1_f32, Color32::from_white_alpha(7)),
             StrokeKind::Inside,
         );
         let mut next = self.date;
@@ -183,6 +229,10 @@ impl App {
             x += 70.;
         }
         if next != self.date {
+            let direction = if next > self.date { 1_f32 } else { -1. };
+            let time = ui.input(|i| i.time);
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(Id::new("date-motion"), (time, direction)));
             self.date = next;
             self.refresh();
         }

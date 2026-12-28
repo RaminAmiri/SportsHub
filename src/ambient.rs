@@ -16,6 +16,7 @@ const SPEEDS: [(&str, f32); 4] = [
 #[derive(Clone, PartialEq)]
 pub(super) struct Ambient {
     enabled: bool,
+    adaptive: bool,
     choice: usize,
     custom: [[u8; 3]; 3],
     level: u8,
@@ -32,6 +33,7 @@ impl Ambient {
             v[key].as_u64().unwrap_or(default).min(max as u64) as usize
         };
         Self {
+            adaptive: v["adaptive"].as_bool().unwrap_or(false),
             enabled: v["enabled"].as_bool().unwrap_or(!oled),
             choice: index("blend", 0, BLENDS.len()),
             speed: index("speed", 1, SPEEDS.len() - 1),
@@ -40,7 +42,7 @@ impl Ambient {
         }
     }
     pub(super) fn saved(&self) -> Value {
-        json!({"enabled":self.enabled,"blend":self.choice,"speed":self.speed,"level":self.level,"custom":self.custom})
+        json!({"adaptive":self.adaptive,"enabled":self.enabled,"blend":self.choice,"speed":self.speed,"level":self.level,"custom":self.custom})
     }
     fn palette(&self) -> [[u8; 3]; 3] {
         if self.choice == BLENDS.len() {
@@ -49,9 +51,22 @@ impl Ambient {
             colors(self.choice)
         }
     }
-    pub(super) fn paint(&self, ctx: &Context, base: Color32, phase: &mut f32) {
+    pub(super) fn paint(
+        &self,
+        ctx: &Context,
+        base: Color32,
+        phase: &mut f32,
+        teams: Option<[u32; 2]>,
+    ) {
         let painter = ctx.layer_painter(LayerId::background());
         let rect = ctx.screen_rect();
+        let mut background = [base.r(), base.g(), base.b()];
+        if self.speed != 0 {
+            for (i, c) in background.iter_mut().enumerate() {
+                *c = ctx.animate_value_with_time(Id::new(("theme-base", i)), *c as f32, 0.32) as u8;
+            }
+        }
+        let base = Color32::from_rgb(background[0], background[1], background[2]);
         if !self.enabled || self.level == 0 {
             painter.rect_filled(rect, 0, base);
             return;
@@ -62,12 +77,35 @@ impl Ambient {
                 % (std::f32::consts::TAU * 100.);
             ctx.request_repaint_after(Duration::from_millis(40));
         }
+        let mut palette = self.palette();
+        if self.adaptive {
+            if let Some([a, b]) = teams {
+                let rgb = |v| {
+                    let c = style::rgb(v);
+                    [c.r(), c.g(), c.b()]
+                };
+                palette = [rgb(a), [32, 36, 54], rgb(b)];
+            }
+        }
+        for (i, channel) in palette.iter_mut().flatten().enumerate() {
+            *channel = ctx.animate_value_with_time(
+                Id::new(("wash", i)),
+                *channel as f32,
+                if speed == 0. {
+                    0.
+                } else if self.adaptive && teams.is_some() {
+                    2.3
+                } else {
+                    0.35
+                },
+            ) as u8;
+        }
         painter.add(field(
             rect,
-            self.palette(),
+            palette,
             base,
             *phase,
-            self.level as f32 * 0.005,
+            self.level as f32 * 0.0038,
             36,
         ));
     }
@@ -97,7 +135,14 @@ fn field(rect: Rect, palette: [[u8; 3]; 3], base: Color32, t: f32, strength: f32
             let weights = centers.map(|c| {
                 let d = uv - c;
                 let v = (1. - (d.x * d.x * 2.25 + d.y * d.y * 1.6)).max(0.);
-                v * v * v * strength
+                v * v
+                    * v
+                    * strength
+                    * if n == 10 {
+                        1.
+                    } else {
+                        0.25 + 1.5 * (uv.x - 0.5).abs().max((uv.y - 0.5).abs())
+                    }
             });
             let channel = |k: usize| {
                 (base.to_array()[k] as f32
@@ -135,6 +180,9 @@ impl App {
             });
         });
         if a.enabled {
+            style::switch(ui, &mut a.adaptive, "Adaptive ambient", false);
+            ui.weak("Use the featured teams’ colours on Matches. Choose a fallback below.");
+
             let gap = ui.spacing().item_spacing.x;
             let available = ui.available_width();
             let cols = if available >= 710. {
@@ -236,6 +284,7 @@ mod tests {
         let mut a = Ambient::load(&Value::Null, false);
         assert!(a.enabled);
         assert!(!Ambient::load(&Value::Null, true).enabled);
+        a.adaptive = true;
         a.choice = 5;
         a.custom[0] = [255, 133, 2];
         a.speed = 0;
