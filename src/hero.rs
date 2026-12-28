@@ -7,7 +7,7 @@ pub(super) struct Carousel {
     order: Vec<&'static str>,
     count: usize,
     motion: Option<(f64, f32)>,
-    textures: Vec<([u32; 2], TextureHandle)>,
+    textures: Vec<(Background, TextureHandle)>,
     pub(super) missing: Option<Instant>,
 }
 
@@ -36,45 +36,83 @@ fn heading(p: &Painter, at: Pos2, text: &str, size: f32, width: f32, color: Colo
     p.galley((at - galley.size() * 0.5).round(), galley, color);
 }
 
-impl Carousel {
-    fn backdrop(&mut self, ctx: &Context, g: &Game) -> TextureId {
-        let key = [g.a.tint.unwrap_or(0x205da1), g.b.tint.unwrap_or(0x614493)];
-        if let Some((_, t)) = self.textures.iter().find(|(k, _)| *k == key) {
-            return t.id();
+#[derive(PartialEq)]
+struct Background {
+    colors: [u32; 2],
+    crests: [Option<TextureId>; 2],
+    aspect: u32,
+}
+fn backdrop_pixels(key: &Background, logos: [Option<&ColorImage>; 2]) -> ColorImage {
+    // Sample premultiplied crests into the banner at a constant visual scale.
+    let width = 320;
+    let height = (3200 / key.aspect) as usize;
+    let mut layer = image::RgbaImage::new(width as u32, height as u32);
+    let diameter = (width as f32 * 0.54).max(height as f32 * 1.26);
+    for (x, y, pixel) in layer.enumerate_pixels_mut() {
+        let side = usize::from(x >= 160);
+        let Some(img) = logos[side] else { continue };
+        let ratio = img.width().max(img.height()) as f32 / diameter;
+        let u = (x as f32 - if side == 0 { 52. } else { 268. }) * ratio + img.width() as f32 / 2.;
+        let v = (y as f32 - height as f32 * 0.41) * ratio + img.height() as f32 / 2.;
+        if u >= 0. && v >= 0. && u < img.width() as f32 && v < img.height() as f32 {
+            *pixel = image::Rgba(img[(u as usize, v as usize)].to_array());
         }
-        let colors = key.map(style::rgb);
-        let mut pixels = Vec::with_capacity(160 * 48);
-        for j in 0..48 {
-            for i in 0..160 {
-                let x = i as f32 / 159.;
-                let y = j as f32 / 47.;
-                let side = usize::from(x > 0.5);
-                let base = colors[side];
-                let u = (x - 0.5).abs();
-                let light = (-((u - 0.34).powi(2) * 20. + (y - 0.33).powi(2) * 2.4)).exp();
-                let strength = light * (u * 6.).min(1.) * 0.66;
-                let channel =
-                    |v: u8, floor: f32| (floor + strength * (32. + v as f32 * 0.82)) as u8;
-                pixels.push(Color32::from_rgb(
-                    channel(base.r(), 11.),
-                    channel(base.g(), 15.),
-                    channel(base.b(), 24.),
-                ));
-            }
+    }
+    let blur = image::imageops::blur(&layer, 2.25);
+    let colors = key.colors.map(style::rgb);
+    let mut pixels = Vec::with_capacity(width * height);
+    for (i, j, pixel) in blur.enumerate_pixels() {
+        let x = i as f32 / 319.;
+        let y = j as f32 / height as f32;
+        let base = colors[usize::from(x > 0.5)];
+        let edge = ((x - 0.5).abs() * 3.6).min(1.);
+        let fade = edge * (1. - 0.82 * y.powi(3)) * (0.65 + 0.35 * (y * 6.).min(1.));
+        let channel = |k: usize, floor: f32| {
+            let ink = base.to_array()[k] as f32;
+            let wash = (ink * 0.46 + 18.) * (1. - pixel[3] as f32 / 480.);
+            (floor + fade * (wash + pixel[k] as f32 * 0.40)) as u8
+        };
+        pixels.push(Color32::from_rgb(
+            channel(0, 10.),
+            channel(1, 14.),
+            channel(2, 22.),
+        ));
+    }
+    ColorImage {
+        size: [width, height],
+        pixels,
+    }
+}
+impl App {
+    fn backdrop(&mut self, ui: &Ui, r: Rect, g: &Game, size: f32) -> TextureId {
+        let get = |t: &Team| {
+            [size, 48.].into_iter().find_map(|s| {
+                self.logos
+                    .get(&(
+                        t.logo.clone(),
+                        physical_size(s, ui.ctx().pixels_per_point()),
+                    ))?
+                    .as_ref()
+            })
+        };
+        let logos = [get(&g.a), get(&g.b)];
+        let key = Background {
+            colors: [g.a.tint.unwrap_or(0x205da1), g.b.tint.unwrap_or(0x614493)],
+            crests: logos.map(|entry| entry.map(|e| e.0.id())),
+            aspect: (10. * r.width() / r.height()).round().clamp(10., 80.) as u32,
+        };
+        if let Some((_, tex)) = self.hero.textures.iter().find(|(k, _)| *k == key) {
+            return tex.id();
         }
-        let t = ctx.load_texture(
-            "match-light",
-            ColorImage {
-                size: [160, 48],
-                pixels,
-            },
-            TextureOptions::LINEAR,
-        );
+        let image = backdrop_pixels(&key, logos.map(|entry| entry.map(|e| e.2.as_ref())));
+        let t = ui
+            .ctx()
+            .load_texture("match-crest", image, TextureOptions::LINEAR);
         let id = t.id();
-        if self.textures.len() >= 3 {
-            let _ = self.textures.remove(0);
+        if self.hero.textures.len() >= 5 {
+            let _ = self.hero.textures.remove(0);
         }
-        self.textures.push((key, t));
+        self.hero.textures.push((key, t));
         id
     }
 }
@@ -217,47 +255,48 @@ impl App {
         self.slide(&inner, r.translate(vec2(offset, 0.)), live[index]);
         let p = ui.painter();
         for (center, dir, hover) in buttons {
-            p.circle_filled(
-                center,
-                if small { 12. } else { 17. },
-                Color32::from_black_alpha(if hover { 180 } else { 84 }),
+            let opacity = ui.ctx().animate_bool_with_time(
+                ui.id().with(("arrow-hover", dir as i32)),
+                hover,
+                0.15,
             );
+            let dx = dir * (3. + opacity);
+            let center = center + vec2(dir * opacity * 2., 0.);
             p.add(Shape::line(
                 vec![
-                    center + vec2(-dir * 2., -4.),
-                    center + vec2(dir * 2., 0.),
-                    center + vec2(-dir * 2., 4.),
+                    center + vec2(-dx, -7.),
+                    center + vec2(dx, 0.),
+                    center + vec2(-dx, 7.),
                 ],
-                Stroke::new(1.8_f32, Color32::WHITE),
+                Stroke::new(
+                    1.7_f32,
+                    Color32::from_white_alpha((120. + 135. * opacity) as u8),
+                ),
             ));
         }
         if count > 1 {
-            let at = r.center_bottom() - vec2(0., 16.);
-            if count <= 9 {
-                let mut x = at.x - ((count - 1) as f32 * 11. + 24.) / 2.;
-                for n in 0..count {
-                    let w = if n == index { 24. } else { 5. };
-                    p.rect_filled(
-                        Rect::from_min_size(pos2(x, at.y - 2.5), vec2(w, 5.)),
-                        3,
-                        if n == index {
-                            self.accent()
-                        } else {
-                            Color32::from_gray(96)
-                        },
-                    );
-                    x += w + 6.;
-                }
-            } else {
-                heading(
-                    p,
-                    at,
-                    &format!("{} / {}", index + 1, count),
-                    12.,
-                    115.,
-                    Color32::LIGHT_GRAY,
+            let at = r.center_bottom() - vec2(0., 14.);
+            let segments = count.min(7);
+            let length = (width * 0.32).clamp(92., 245.);
+            let slot = length / segments as f32;
+            let elapsed = ((time - self.hero.since) / 6.).clamp(0., 1.) as f32;
+            for i in 0..segments {
+                let bar = Rect::from_min_size(
+                    at + vec2(-length / 2. + slot * i as f32 + 2., -1.5),
+                    vec2(slot - 4., 3.),
                 );
+                p.rect_filled(
+                    bar,
+                    2,
+                    Color32::from_gray(if i == index % segments { 110 } else { 64 }),
+                );
+                if i == index % segments {
+                    let mut fill = bar;
+                    fill.set_width((elapsed * bar.width()).max(3.));
+                    p.rect_filled(fill, 2, self.accent());
+                }
             }
+            ui.ctx().request_repaint_after(Duration::from_millis(60));
         }
         if hit.clicked() && self.hero.motion.is_none() {
             self.watch_game(live[index]);
@@ -269,14 +308,18 @@ impl App {
         let h = r.height();
         let small = w < 620.;
         let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(r));
-        let id = self.hero.backdrop(ui.ctx(), g);
+        let size = (h * 0.35).min(w * 0.165);
+        let id = self.backdrop(ui, r, g, size);
         Image::new((id, r.size())).corner_radius(18).paint_at(ui, r);
         let c = r.center();
-        let top = r.center_top() + vec2(0., h * 0.12);
-
+        let top = r.center_top() + vec2(0., h * 0.115);
         let league = LEAGUES[g.l].0;
-        let label = p.layout_no_wrap(league.into(), FontId::proportional(14.), Color32::WHITE);
-        let x = top.x - (label.size().x.min(w - 108.) + 68.) / 2.;
+        let venue = if g.venue.is_empty() {
+            g.start.format("Start · %H:%M").to_string()
+        } else {
+            g.venue.clone()
+        };
+        let x = r.left() + if small { 13. } else { 22. };
         let pill = Rect::from_center_size(pos2(x + 27., top.y), vec2(54., 22.));
         p.rect_filled(pill, 11, style::rgb(0xc62f43));
         p.circle_filled(pill.left_center() + vec2(11., 0.), 3., Color32::WHITE);
@@ -288,15 +331,36 @@ impl App {
             37.,
             Color32::WHITE,
         );
-        heading(
-            &p,
-            pos2(top.x + 34., top.y),
+        let line = |at: Pos2, text: &str, width: f32, right: bool, size: f32, color: Color32| {
+            let mut job = eframe::egui::text::LayoutJob::simple_singleline(
+                text.into(),
+                FontId::proportional(size),
+                color,
+            );
+            job.wrap.max_width = width.max(1.);
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let gal = p.layout_job(job);
+            let pos = at - vec2(if right { gal.size().x } else { 0. }, gal.size().y / 2.);
+            p.galley(pos.round(), gal, color);
+        };
+        let font = if small { 12. } else { 15. };
+        line(
+            pos2(x + 64., top.y),
             league,
-            13.,
-            w - 108.,
-            Color32::LIGHT_GRAY,
+            w * 0.51 - 80.,
+            false,
+            font,
+            Color32::WHITE,
         );
-        let size = (h * 0.35).min(w * 0.165);
+        line(
+            pos2(r.right() - if small { 13. } else { 22. }, top.y),
+            &venue,
+            w * 0.45 - 15.,
+            true,
+            font,
+            Color32::from_gray(213),
+        );
         if g.b.name.is_empty() {
             heading(
                 &p,
@@ -308,7 +372,7 @@ impl App {
             );
         } else {
             for (team, dir) in [(&g.a, -1.), (&g.b, 1.)] {
-                let at = c + vec2(dir * w * 0.265, -h * 0.045);
+                let at = c + vec2(dir * w * 0.265, -h * 0.075);
                 let ready = self
                     .logos
                     .get(&(
@@ -334,7 +398,7 @@ impl App {
                 };
                 heading(
                     &p,
-                    pos2(at.x, r.top() + h * 0.735),
+                    pos2(at.x, r.top() + h * 0.69),
                     name,
                     if small {
                         15.
@@ -344,6 +408,25 @@ impl App {
                     w * 0.295,
                     Color32::WHITE,
                 );
+                let detail = if self.hide || team.record.is_empty() {
+                    team.side.clone()
+                } else if team.side.is_empty() {
+                    team.record.clone()
+                } else {
+                    format!("{}  ·  {}", team.side, team.record)
+                };
+                let summary = p.layout_no_wrap(
+                    detail,
+                    FontId::proportional(if small { 11. } else { 14. }),
+                    Color32::from_gray(211),
+                );
+                if summary.size().x < w * 0.30 {
+                    p.galley(
+                        (pos2(at.x, r.top() + h * 0.795) - summary.size() / 2.).round(),
+                        summary,
+                        Color32::WHITE,
+                    );
+                }
             }
             let score = if self.hide || g.a.score.is_empty() || g.b.score.is_empty() {
                 "VS".into()
@@ -406,4 +489,20 @@ fn swipe_thresholds() {
     assert_eq!(swipe_step(-66., 400.), 1);
     assert_eq!(swipe_step(90., 1400.), -1);
     assert_eq!(swipe_step(5., 400.), 0);
+}
+
+#[test]
+fn backdrop_uses_actual_crests_on_each_side() {
+    let key = Background {
+        colors: [0, 0],
+        crests: [None, None],
+        aspect: 35,
+    };
+    let red = ColorImage::new([16, 16], Color32::RED);
+    let blue = ColorImage::new([16, 16], Color32::BLUE);
+    let img = backdrop_pixels(&key, [Some(&red), Some(&blue)]);
+    let a = img[(52, 36)];
+    let b = img[(268, 36)];
+    assert!(a.r() > a.b() && b.b() > b.r());
+    assert!(img[(160, 36)].r() < a.r());
 }

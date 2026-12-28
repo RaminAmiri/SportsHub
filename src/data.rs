@@ -32,6 +32,8 @@ pub fn list(v: &V) -> impl Iterator<Item = &V> {
 }
 #[derive(Clone, Default, Debug)]
 pub struct Team {
+    pub record: String,
+    pub side: String,
     pub tint: Option<u32>,
     pub id: String,
     pub name: String,
@@ -59,6 +61,16 @@ pub fn team(c: &V) -> Team {
     let t = &c["team"];
     let logo = best_logo(t).unwrap_or_default().to_string();
     Team {
+        record: list(&c["records"])
+            .find(|r| r["type"] == "total" || r["name"] == "overall")
+            .map(|r| text(&r["summary"]))
+            .unwrap_or_default(),
+        side: match c["homeAway"].as_str() {
+            Some("home") => "Home",
+            Some("away") => "Away",
+            _ => "",
+        }
+        .into(),
         tint: t["color"]
             .as_str()
             .and_then(|s| u32::from_str_radix(s.trim_start_matches('#'), 16).ok()),
@@ -83,6 +95,7 @@ pub struct Game {
     pub start: DateTime<Local>,
     pub state: i32,
     pub status: String,
+    pub venue: String,
     pub networks: Vec<String>,
 }
 impl Game {
@@ -127,6 +140,8 @@ fn athlete(c: &V, tennis: bool) -> Option<Team> {
         String::new()
     };
     Some(Team {
+        record: String::new(),
+        side: String::new(),
         tint: None,
         id,
         code: name.split_whitespace().last()?.chars().take(11).collect(),
@@ -184,6 +199,7 @@ fn contests(v: &V, l: usize) -> Vec<Game> {
                 start: start.with_timezone(&Local),
                 state,
                 status: label,
+                venue: text(&c["venue"]["fullName"]),
                 networks: list(&c["broadcasts"])
                     .flat_map(|x| list(&x["names"]))
                     .map(text)
@@ -235,6 +251,7 @@ pub fn parse_game(e: &V, l: usize) -> Option<Game> {
             _ => 0,
         },
         status: text(&status["shortDetail"]),
+        venue: text(&c["venue"]["fullName"]),
         networks: list(&c["broadcasts"])
             .flat_map(|x| list(&x["names"]))
             .map(text)
@@ -319,6 +336,7 @@ pub fn fights(channels: &[Channel]) -> Vec<Broadcast> {
                         start: time.with_timezone(&Local),
                         state: 0,
                         status: String::new(),
+                        venue: String::new(),
                         networks: vec![],
                     },
                     end: *end,
@@ -655,4 +673,5 @@ fn poster_hides_live_score() {
     let mut g = parse(&v, 1).remove(0);
     g.state = 1;
     assert_eq!(g.score(true), "LIVE");
+    assert_eq!(g.venue, "Old Trafford");
 }

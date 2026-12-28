@@ -190,7 +190,7 @@ struct App {
     date: NaiveDate,
     fav: HashSet<String>,
     pins: HashMap<String, String>,
-    logos: HashMap<(String, u32), Option<(TextureHandle, bool)>>,
+    logos: HashMap<(String, u32), Option<(TextureHandle, bool, std::sync::Arc<ColorImage>)>>,
     waiting: HashSet<(String, u32)>,
     channels: Vec<Channel>,
     fights: Vec<Broadcast>,
@@ -786,7 +786,16 @@ impl App {
                     self.logos.insert(
                         url,
                         b.map(|(img, dark)| {
-                            (ctx.load_texture("crest", img, TextureOptions::LINEAR), dark)
+                            let img = std::sync::Arc::new(img);
+                            (
+                                ctx.load_texture(
+                                    "crest",
+                                    ImageData::Color(img.clone()),
+                                    TextureOptions::LINEAR,
+                                ),
+                                dark,
+                                img,
+                            )
                         }),
                     );
                 }
@@ -828,7 +837,7 @@ impl App {
         }
         let scale = ui.ctx().pixels_per_point();
         let pixels = physical_size(size, scale);
-        if let Some(Some((texture, dark))) = self.logos.get(&(url.clone(), pixels)) {
+        if let Some(Some((texture, dark, _))) = self.logos.get(&(url.clone(), pixels)) {
             let v = texture.size_vec2();
             let origin = (pos * scale - v * 0.5).round();
             let actual = Rect::from_min_size(origin / scale, v / scale);

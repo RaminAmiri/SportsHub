@@ -95,7 +95,8 @@ impl App {
                 if !ready {
                     self.preload(&team.logo, pixels);
                     let small = physical_size(48., ui.ctx().pixels_per_point());
-                    if let Some(Some((texture, _))) = self.logos.get(&(team.logo.clone(), small)) {
+                    if let Some(Some((texture, _, _))) = self.logos.get(&(team.logo.clone(), small))
+                    {
                         let dim = texture.size_vec2();
                         p.image(
                             texture.id(),

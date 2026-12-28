@@ -4,7 +4,7 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
-## Version 0.34.0
+## Version 0.35.0
 
 Settings now uses shared control heights and label columns. Buffer duration, program guide actions and automatic refresh align across pages. Related buttons and theme cards share consistent widths. Narrow layouts wrap controls when space is limited.
 
@@ -86,4 +86,4 @@ The Rust interface uses egui and eframe. The separately packaged external libmpv
 
 ### Live matches
 
-Today's featured match changes every six seconds. Swipe the banner, use the arrows, or click to watch. The standalone channel browser is hidden. Playback source selection is still available in the player.
+Today's featured match changes every six seconds. Swipe the banner, use the arrows, or click to watch. The banner uses blurred team crests and displays the venue, home or away designation and team records when available. Hide scores also hides team records. The standalone channel browser is hidden. Playback source selection is still available in the player.
