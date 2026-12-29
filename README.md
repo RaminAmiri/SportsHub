@@ -4,13 +4,9 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
-## Version 0.51.0
+## Version 0.51.1
 
-Custom shortcuts, smoother picture in picture, optional tray shortcut and release checks.
-
-## Version 0.50.0
-
-Show cached fixtures earlier, bound schedule memory and reduce background work.
+Restore the 0.48 channel selection order and remove stream preferences.
 
 ## Version 0.51.0
 
@@ -19,46 +15,6 @@ Custom shortcuts, smoother picture in picture, optional tray shortcut and releas
 ## Version 0.50.0
 
 Show cached fixtures earlier, bound schedule memory and reduce background work.
-
-## Version 0.51.0
-
-Custom shortcuts, smoother picture in picture, optional tray shortcut and release checks.
-
-## Version 0.50.0
-
-Show cached fixtures earlier, bound schedule memory and reduce background work.
-
-## Version 0.49.0
-
-Rank matching streams by preferred broadcaster, language tags and picture quality.
-
-## Version 0.51.0
-
-Custom shortcuts, smoother picture in picture, optional tray shortcut and release checks.
-
-## Version 0.50.0
-
-Show cached fixtures earlier, bound schedule memory and reduce background work.
-
-## Version 0.51.0
-
-Custom shortcuts, smoother picture in picture, optional tray shortcut and release checks.
-
-## Version 0.50.0
-
-Show cached fixtures earlier, bound schedule memory and reduce background work.
-
-## Version 0.51.0
-
-Custom shortcuts, smoother picture in picture, optional tray shortcut and release checks.
-
-## Version 0.50.0
-
-Show cached fixtures earlier, bound schedule memory and reduce background work.
-
-## Version 0.49.0
-
-Rank matching streams by preferred broadcaster, language tags and picture quality.
 
 ## Version 0.48.0 — Interface polish
 

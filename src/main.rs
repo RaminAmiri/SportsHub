@@ -176,7 +176,6 @@ struct App {
     selection: selection::Selection,
     hardware: bool,
     playback: settings::Playback,
-    pref: settings::StreamPref,
     theme: usize,
     ambient: ambient::Ambient,
     phase: f32,
@@ -313,7 +312,6 @@ impl App {
         let mut app = Self {
             selection: selection::Selection::load(&p),
             playback: settings::Playback::load(&p),
-            pref: settings::StreamPref::load(&p["stream_pref"]),
             hardware: p["hardware"].as_bool().unwrap_or(true),
             ambient: ambient::Ambient::load(&p["ambient"], p["theme"] == 4),
             phase: 0.,
@@ -524,7 +522,7 @@ impl App {
         app
     }
     fn save_config(&mut self) {
-        let mut v = json!({"keys":self.shortcuts_map,"tray":self.tray_enabled,"auto_check":self.auto_check,"stream_pref":self.pref.saved(),"hud_ms":self.playback.hud_ms,"skip_secs":self.playback.skip_secs,"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"ambient":self.ambient.saved(),"hide":self.hide,"teams":self.fav,"pins":self.pins});
+        let mut v = json!({"keys":self.shortcuts_map,"tray":self.tray_enabled,"auto_check":self.auto_check,"hud_ms":self.playback.hud_ms,"skip_secs":self.playback.skip_secs,"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"ambient":self.ambient.saved(),"hide":self.hide,"teams":self.fav,"pins":self.pins});
         if !dir().join("sources.bin").exists() && self.source.configured() {
             let old = read_json(dir().join("preferences.json"));
             if old["playlist"].is_string() {
@@ -986,7 +984,7 @@ impl App {
                 } else {
                     rank(c, self.stations.get(i))
                 };
-                (q > 0).then(|| (q * 100 + self.pref.score(c), i))
+                (q > 0).then_some((q, i))
             })
             .collect();
         hits.sort_by_key(|x| -x.0);

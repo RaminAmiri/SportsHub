@@ -291,43 +291,6 @@ impl App {
                     });
                 }
                 Section::Playback => {
-                    ui.strong("Stream preferences");
-                    ui.weak(
-                        "Used when multiple channels match. Language depends on provider labels.",
-                    );
-                    let before = self.pref.clone();
-                    field_row(ui, "Quality", |ui| {
-                        const LABELS: [&str; 6] =
-                            ["Best available", "4K", "FHD", "HD", "SD", "Provider order"];
-                        ComboBox::from_id_salt("stream-quality")
-                            .width(FIELD_WIDTH)
-                            .selected_text(LABELS[self.pref.quality.min(5)])
-                            .show_ui(ui, |ui| {
-                                for (n, label) in LABELS.iter().enumerate() {
-                                    ui.selectable_value(&mut self.pref.quality, n, *label);
-                                }
-                            });
-                    });
-                    let mut commit = false;
-                    for (name, hint, text) in [
-                        ("Broadcaster", "e.g. ESPN", &mut self.pref.network),
-                        ("Language tag", "e.g. EN, FR", &mut self.pref.language),
-                    ] {
-                        field_row(ui, name, |ui| {
-                            commit |= ui
-                                .add(
-                                    TextEdit::singleline(text)
-                                        .hint_text(hint)
-                                        .char_limit(80)
-                                        .desired_width(FIELD_WIDTH),
-                                )
-                                .lost_focus();
-                        });
-                    }
-                    if commit || before.quality != self.pref.quality {
-                        self.save_config();
-                    }
-                    divider(ui);
                     ui.strong("Player controls");
                     let old = self.playback;
                     preference(ui, "Hide controls", &mut self.playback.hud_ms, &HIDE);
@@ -825,66 +788,6 @@ fn shared_field_geometry() {
             }
         });
     });
-}
-
-#[derive(Default, Clone)]
-pub(super) struct StreamPref {
-    quality: usize,
-    language: String,
-    network: String,
-}
-impl StreamPref {
-    pub fn load(v: &Value) -> Self {
-        Self {
-            quality: v["quality"].as_u64().unwrap_or(0).min(5) as usize,
-            network: v["network"].as_str().unwrap_or_default().into(),
-            language: v["language"].as_str().unwrap_or_default().into(),
-        }
-    }
-    pub fn saved(&self) -> Value {
-        json!({"quality":self.quality,"network":self.network,"language":self.language})
-    }
-    pub fn score(&self, c: &Channel) -> i32 {
-        let label = format!("{} {}", c.name, c.group).to_lowercase();
-        let network = self.network.trim().to_lowercase();
-        let language = self
-            .language
-            .split(',')
-            .map(|s| s.trim().to_lowercase())
-            .any(|s| !s.is_empty() && label.split(|c: char| !c.is_alphanumeric()).any(|t| t == s));
-        let tier = variant(&c.name).1;
-        let q = match tier {
-            "4K" => 4,
-            "FHD" => 3,
-            "HD" => 2,
-            "SD" => 1,
-            _ => 0,
-        };
-        let quality = match self.quality {
-            0 => q,
-            1..=4 if q == 5 - self.quality as i32 => 6,
-            1..=4 => q,
-            _ => 0,
-        };
-        quality
-            + 16 * i32::from(language)
-            + 32 * i32::from(!network.is_empty() && label.contains(&network))
-    }
-}
-#[test]
-fn preferences_break_ties() {
-    let mut prefs = StreamPref::default();
-    let a = Channel {
-        name: "FR ESPN HD".into(),
-        ..Default::default()
-    };
-    let b = Channel {
-        name: "EN ABC 4K".into(),
-        ..Default::default()
-    };
-    assert!(prefs.score(&a) < prefs.score(&b));
-    prefs.language = "fr".into();
-    assert!(prefs.score(&a) > prefs.score(&b));
 }
 
 pub(super) const KEYS: [Key; 13] = [
