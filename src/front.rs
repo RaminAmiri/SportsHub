@@ -1,4 +1,114 @@
 use super::*;
+use chrono::{Datelike, Months};
+
+fn calendar_start(month: NaiveDate) -> NaiveDate {
+    let first = month.with_day(1).unwrap();
+    first - Days::days(first.weekday().num_days_from_monday() as i64)
+}
+
+fn calendar(
+    ui: &mut Ui,
+    date: Rect,
+    selected: NaiveDate,
+    now: NaiveDate,
+    accent: Color32,
+) -> Option<NaiveDate> {
+    let hit = toolbar_button(ui, date.shrink2(vec2(38., 0.)), "Choose date");
+    let id = hit.id.with("calendar");
+    let month_id = id.with("month");
+    if hit.clicked() {
+        ui.memory_mut(|m| m.toggle_popup(id));
+        ui.data_mut(|d| d.insert_temp(month_id, selected.with_day(1).unwrap()));
+    }
+    let open = ui.memory(|m| m.is_popup_open(id));
+    let progress = ui.ctx().animate_bool_with_time(id.with("fade"), open, 0.14);
+    let mut pick = None;
+    popup::popup_below_widget(
+        ui,
+        id,
+        &hit,
+        popup::PopupCloseBehavior::CloseOnClickOutside,
+        |ui| {
+            ui.multiply_opacity(progress);
+            ui.set_width(252.);
+            ui.spacing_mut().item_spacing = vec2(2., 2.);
+            let mut month = ui
+                .data(|d| d.get_temp::<NaiveDate>(month_id))
+                .unwrap_or(selected.with_day(1).unwrap());
+            ui.horizontal(|ui| {
+                if ui
+                    .add_sized([34., 32.], Button::new("‹").frame(false))
+                    .on_hover_text("Previous month")
+                    .clicked()
+                {
+                    month = month - Months::new(1);
+                }
+                ui.add_sized(
+                    [180., 32.],
+                    Label::new(RichText::new(month.format("%B %Y").to_string()).strong()),
+                );
+                if ui
+                    .add_sized([34., 32.], Button::new("›").frame(false))
+                    .on_hover_text("Next month")
+                    .clicked()
+                {
+                    month = month + Months::new(1);
+                }
+            });
+            ui.data_mut(|d| d.insert_temp(month_id, month));
+            ui.horizontal(|ui| {
+                for day in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] {
+                    ui.add_sized([34., 24.], Label::new(RichText::new(day).small().weak()));
+                }
+            });
+            let start = calendar_start(month);
+            for week in 0..6 {
+                ui.horizontal(|ui| {
+                    for col in 0..7 {
+                        let day = start + Days::days(week * 7 + col);
+                        let mut text = RichText::new(day.day().to_string());
+                        if day == now {
+                            text = text.color(accent).strong();
+                        } else if day.month() != month.month() {
+                            text = text.weak();
+                        }
+                        if ui
+                            .add_sized(
+                                [34., 30.],
+                                Button::new(text)
+                                    .corner_radius(15)
+                                    .frame(day == selected)
+                                    .selected(day == selected),
+                            )
+                            .clicked()
+                        {
+                            pick = Some(day);
+                        }
+                    }
+                });
+            }
+            ui.separator();
+            if ui
+                .add_sized([250., 30.], Button::new("Today").frame(false))
+                .clicked()
+            {
+                pick = Some(now);
+            }
+            if pick.is_some() {
+                ui.memory_mut(|m| m.close_popup());
+            }
+        },
+    );
+    pick
+}
+
+#[test]
+fn calendar_grid_covers_leap_day_and_year_boundary() {
+    let date = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+    assert_eq!(calendar_start(date(2024, 2, 29)), date(2024, 1, 29));
+    assert_eq!(calendar_start(date(2025, 1, 1)), date(2024, 12, 30));
+}
+
 impl App {
     pub fn window_strip(&mut self, ctx: &Context) {
         TopBottomPanel::top("window")
@@ -42,10 +152,16 @@ impl App {
                     self.page == Page::Settings,
                     0.17,
                 );
-                p.rect_filled(
-                    Rect::from_center_size(c + vec2(81. * (t - 0.5), 0.), vec2(81., 32.)),
+                let slider = Rect::from_center_size(
+                    c + vec2(81. * (t - 0.5), 0.),
+                    vec2(81. + 16. * t * (1. - t), 32.),
+                );
+                p.rect_filled(slider, 16, self.accent().gamma_multiply(0.19));
+                p.rect_stroke(
+                    slider,
                     16,
-                    Color32::from_white_alpha(11),
+                    Stroke::new(1_f32, self.accent().gamma_multiply(0.31)),
+                    StrokeKind::Inside,
                 );
                 let date_end = if wide && self.page == Page::Watch {
                     let rect = Rect::from_min_size(bar.min + vec2(4., 3.), vec2(302., 44.));
@@ -97,8 +213,19 @@ impl App {
                         vec2(20., 30.),
                     );
                     let hit = ui.interact(r, ui.id().with(("window", i)), Sense::click());
-                    ui.painter()
-                        .circle_filled(r.center(), 5.5, style::rgb(*col));
+                    let hover =
+                        ctx.animate_bool_with_time(hit.id.with("glow"), hit.hovered(), 0.14);
+                    let color = style::rgb(*col);
+                    p.circle_filled(r.center(), 9., color.gamma_multiply(0.16 * hover));
+                    p.circle_filled(
+                        r.center(),
+                        if hit.is_pointer_button_down_on() {
+                            4.8
+                        } else {
+                            5.5 + hover
+                        },
+                        color,
+                    );
                     if hit.clicked() {
                         ctx.send_viewport_cmd(match i {
                             0 => ViewportCommand::Close,
@@ -139,17 +266,22 @@ fn toolbar_button(ui: &mut Ui, r: Rect, name: &str) -> Response {
         .interact(r, ui.id().with(name), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
     hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
-    if hit.hovered() || hit.has_focus() {
+    let glow = ui.ctx().animate_bool_with_time(
+        hit.id.with("hover"),
+        hit.hovered() || hit.has_focus(),
+        0.12,
+    );
+    if glow > 0. {
         ui.painter().rect_filled(
             r.shrink(3.),
             16,
-            ui.visuals()
-                .hyperlink_color
-                .gamma_multiply(if hit.is_pointer_button_down_on() {
+            ui.visuals().hyperlink_color.gamma_multiply(
+                glow * if hit.is_pointer_button_down_on() {
                     0.24
                 } else {
                     0.12
-                }),
+                },
+            ),
         );
     }
     hit
@@ -195,7 +327,7 @@ impl App {
             Stroke::new(1_f32, Color32::from_white_alpha(7)),
             StrokeKind::Inside,
         );
-        let mut next = self.date;
+        let mut next = calendar(ui, date, self.date, now, accent).unwrap_or(self.date);
         for (dir, hint) in [(-1., "Previous day"), (1., "Next day")] {
             let c = date.center() + vec2(dir * (width / 2. - 19.), 0.);
             let hit = toolbar_button(ui, Rect::from_center_size(c, Vec2::splat(38.)), hint);
@@ -211,7 +343,14 @@ impl App {
                 Stroke::new(1.9_f32, self.ink()),
             ));
         }
-        let center = date.center();
+        let mut center = date.center();
+        if let Some((start, dir)) = ui.data(|d| d.get_temp::<(f64, f32)>(Id::new("date-motion"))) {
+            let left = 1. - ((ui.input(|i| i.time) - start) / 0.2).clamp(0., 1.) as f32;
+            center.x += dir * 5. * left * left;
+            if left > 0. {
+                ui.ctx().request_repaint();
+            }
+        }
         let text = self.date.format("%a, %d %b").to_string();
         let galley = p.layout_no_wrap(text, FontId::proportional(15.), self.ink());
         toolbar_icon(

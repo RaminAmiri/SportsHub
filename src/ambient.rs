@@ -1,11 +1,14 @@
 use super::*;
 
-const BLENDS: [(&str, [u32; 3]); 5] = [
+const BLENDS: [(&str, [u32; 3]); 8] = [
     ("Aurora", [0x00ccb5, 0x3578ff, 0x9957ff]),
     ("Sunset", [0xff9736, 0xff426d, 0x9542e8]),
     ("Lagoon", [0x028edd, 0x00d2d6, 0x52dd85]),
     ("Orchid", [0xf252be, 0x8244ff, 0x485de8]),
     ("Ember", [0xff492d, 0xea8e16, 0xc02d51]),
+    ("Midnight", [0x313f9c, 0x1c1751, 0x7351aa]),
+    ("Graphite", [0x666b72, 0x27282c, 0x777980]),
+    ("Ocean", [0x004acf, 0x085c89, 0x12cacc]),
 ];
 const SPEEDS: [(&str, f32); 4] = [
     ("Still", 0.),
@@ -20,6 +23,8 @@ pub(super) struct Ambient {
     choice: usize,
     custom: [[u8; 3]; 3],
     level: u8,
+    saturation: u8,
+    grain: bool,
     speed: usize,
 }
 fn colors(index: usize) -> [[u8; 3]; 3] {
@@ -35,14 +40,21 @@ impl Ambient {
         Self {
             adaptive: v["adaptive"].as_bool().unwrap_or(false),
             enabled: v["enabled"].as_bool().unwrap_or(!oled),
-            choice: index("blend", 0, BLENDS.len()),
+            // Legacy profiles stored Custom as index 5.
+            choice: if v["palette_version"].is_null() && v["blend"] == 5 {
+                BLENDS.len()
+            } else {
+                index("blend", 0, BLENDS.len())
+            },
+            saturation: index("saturation", 100, 150) as u8,
+            grain: v["grain"].as_bool().unwrap_or(false),
             speed: index("speed", 1, SPEEDS.len() - 1),
             level: index("level", 44, 100) as u8,
             custom: serde_json::from_value(v["custom"].clone()).unwrap_or_else(|_| colors(0)),
         }
     }
     pub(super) fn saved(&self) -> Value {
-        json!({"adaptive":self.adaptive,"enabled":self.enabled,"blend":self.choice,"speed":self.speed,"level":self.level,"custom":self.custom})
+        json!({"palette_version":2,"grain":self.grain,"saturation":self.saturation,"adaptive":self.adaptive,"enabled":self.enabled,"blend":self.choice,"speed":self.speed,"level":self.level,"custom":self.custom})
     }
     fn palette(&self) -> [[u8; 3]; 3] {
         if self.choice == BLENDS.len() {
@@ -88,6 +100,11 @@ impl Ambient {
                 palette = [rgb(a), [32, 36, 54], rgb(b)];
             }
         }
+        for rgb in &mut palette {
+            let [r, g, b] = rgb.map(f32::from);
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            *rgb = rgb.map(|c| (luma + (c as f32 - luma) * self.saturation as f32 / 100.) as u8);
+        }
         for (i, channel) in palette.iter_mut().flatten().enumerate() {
             *channel = ctx.animate_value_with_time(
                 Id::new(("wash", i)),
@@ -101,11 +118,49 @@ impl Ambient {
                 },
             ) as u8;
         }
-        let shape = field(rect, palette, base, *phase, self.level as f32 * 0.0038, 36);
+        let strength = ctx.animate_value_with_time(
+            Id::new("ambient-strength"),
+            self.level as f32 * 0.0038,
+            if speed == 0. { 0. } else { 0.18 },
+        );
+        let shape = field(rect, palette, base, *phase, strength, 36);
         if let Shape::Mesh(grid) = &shape {
             ctx.data_mut(|d| d.insert_temp(Id::new("field"), Backdrop(rect, grid.clone())));
         }
         painter.add(shape);
+        if self.grain {
+            let id = Id::new("ambient-grain");
+            let tile = ctx
+                .data(|d| d.get_temp::<TextureHandle>(id))
+                .unwrap_or_else(|| {
+                    let mut seed = 731u32;
+                    let mut img = ColorImage::new([128, 128], Color32::TRANSPARENT);
+                    for pixel in &mut img.pixels {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        *pixel = if seed >> 31 == 0 {
+                            Color32::from_black_alpha(10)
+                        } else {
+                            Color32::from_white_alpha(4)
+                        };
+                    }
+                    let tile = ctx.load_texture(
+                        "film-grain",
+                        img,
+                        TextureOptions {
+                            wrap_mode: TextureWrapMode::Repeat,
+                            ..TextureOptions::NEAREST
+                        },
+                    );
+                    ctx.data_mut(|d| d.insert_temp(id, tile.clone()));
+                    tile
+                });
+            painter.image(
+                tile.id(),
+                rect,
+                Rect::from_min_size(Pos2::ZERO, rect.size() * ctx.pixels_per_point() / 128.),
+                Color32::WHITE,
+            );
+        }
     }
 }
 // Three broad moving washes. Vertex colours are interpolated by the renderer.
@@ -130,8 +185,14 @@ fn field(rect: Rect, palette: [[u8; 3]; 3], base: Color32, t: f32, strength: f32
     for j in 0..=n {
         for i in 0..=n {
             let uv = vec2(i as f32, j as f32) / n as f32;
+            // Curve the moving colour boundaries while keeping the mesh fixed.
+            let warped = uv
+                + vec2(
+                    0.09 * (uv.y * 5. + t * 0.48).sin(),
+                    0.08 * (uv.x * 6. - t * 0.57).cos(),
+                );
             let weights = centers.map(|c| {
-                let d = uv - c;
+                let d = warped - c;
                 let v = (1. - (d.x * d.x * 2.25 + d.y * d.y * 1.6)).max(0.);
                 v * v
                     * v
@@ -183,8 +244,8 @@ impl App {
 
             let gap = ui.spacing().item_spacing.x;
             let available = ui.available_width();
-            let cols = if available >= 710. {
-                6.
+            let cols = if available >= 990. {
+                9.
             } else if available >= 350. {
                 3.
             } else {
@@ -243,8 +304,18 @@ impl App {
                 }
             });
             ui.horizontal_wrapped(|ui| {
-                ui.label("Intensity");
+                ui.label("Brightness");
                 ui.add(Slider::new(&mut a.level, 0..=100).suffix("%"));
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Saturation");
+                ui.add(Slider::new(&mut a.saturation, 0..=150).suffix("%"));
+            });
+            style::switch(ui, &mut a.grain, "Fine grain", false);
+            ui.horizontal_wrapped(|ui| {
+                if ui.small_button("Reset lighting").clicked() {
+                    *a = Ambient::load(&Value::Null, false);
+                }
             });
         }
         // Preview slider and picker changes continuously, commit once on release.
@@ -278,12 +349,24 @@ mod tests {
         assert_ne!(sample(0.), sample(1.));
     }
     #[test]
+    fn legacy_custom_palette_survives_upgrade() {
+        let v = json!({"blend":5,"custom":[[1,2,3],[4,5,6],[7,8,9]]});
+        let mut a = Ambient::load(&v, false);
+        assert_eq!(a.palette()[0], [1, 2, 3]);
+        for i in 0..BLENDS.len() {
+            a.choice = i;
+            assert_eq!(Ambient::load(&a.saved(), false).palette(), colors(i));
+        }
+    }
+    #[test]
     fn ambient_preferences() {
         let mut a = Ambient::load(&Value::Null, false);
         assert!(a.enabled);
         assert!(!Ambient::load(&Value::Null, true).enabled);
         a.adaptive = true;
-        a.choice = 5;
+        a.choice = BLENDS.len();
+        a.saturation = 132;
+        a.grain = true;
         a.custom[0] = [255, 133, 2];
         a.speed = 0;
         a.level = 64;

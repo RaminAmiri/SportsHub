@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.44.0
+
+Click the date to jump to any day. Appearance adds Midnight, Graphite and Ocean lighting, saturation control and optional fine grain. Adaptive lighting follows the featured teams on Matches and previews your chosen palette in Settings. For a black background choose OLED and turn off Ambient background.
+
 ## Version 0.43.1
 
 Fixes live video startup with the bundled libmpv build, which omits the optional ytdl hook. External scripts remain disabled. The Matches screen now reports player initialization failures.

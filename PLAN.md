@@ -4,7 +4,7 @@
 
 - [x] 0.42.0 — Match posters, glass, hover feedback and score changes
 - [x] 0.43.0 — Carousel physics, parallax, collapsing banner and scrolling
-- [ ] 0.44.0 — Ambient backgrounds, themes and navigation
+- [x] 0.44.0 — Ambient backgrounds, themes and navigation
 - [ ] 0.45.0 — Player and settings
 - [ ] 0.46.0 — Performance, reliability and final polish
 

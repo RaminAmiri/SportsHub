@@ -1876,8 +1876,16 @@ impl eframe::App for App {
                 Color32::BLACK,
             );
         } else {
-            self.ambient
-                .paint(ctx, self.base(), &mut self.phase, self.featured_colors);
+            self.ambient.paint(
+                ctx,
+                self.base(),
+                &mut self.phase,
+                if self.page == Page::Watch {
+                    self.featured_colors
+                } else {
+                    None
+                },
+            );
         }
         if !cinema {
             self.window_strip(ctx);
