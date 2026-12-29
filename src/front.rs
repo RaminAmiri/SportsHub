@@ -150,11 +150,11 @@ impl App {
                 let t = ctx.animate_bool_with_time(
                     Id::new("settings-tab"),
                     self.page == Page::Settings,
-                    0.17,
+                    0.32,
                 );
                 let slider = Rect::from_center_size(
-                    c + vec2(81. * (t - 0.5), 0.),
-                    vec2(81. + 16. * t * (1. - t), 32.),
+                    c + vec2(81. * (style::spring(t) - 0.5), 0.),
+                    vec2(81. + 56. * t * (1. - t), 32.),
                 );
                 p.rect_filled(slider, 16, self.accent().gamma_multiply(0.19));
                 p.rect_stroke(
@@ -191,11 +191,17 @@ impl App {
                         Align2::CENTER_CENTER,
                         label,
                         FontId::new(14., FontFamily::Name("Medium".into())),
-                        if active || hit.hovered() {
-                            self.ink()
-                        } else {
-                            Color32::from_gray(181)
-                        },
+                        style::mix(
+                            Color32::from_gray(181),
+                            self.ink(),
+                            if hit.hovered() {
+                                1.
+                            } else if i == 0 {
+                                1. - t
+                            } else {
+                                t
+                            },
+                        ),
                     );
                     if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() && !active {
                         if self.section == Section::Iptv

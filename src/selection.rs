@@ -571,84 +571,143 @@ impl Selection {
         });
         let mut sorted = ids.to_vec();
         sorted.sort_by_cached_key(|i| self.priority_list.iter().position(|v| v == i));
-        let mut moved = None;
-        for i in sorted {
+        let mut rows = Vec::new();
+        let mut drag = None;
+        let accent = ui.visuals().hyperlink_color;
+        let gap = ui.spacing().item_spacing.y;
+        let width = ui.available_width();
+        for (index, &i) in sorted.iter().enumerate() {
             let label = if sport_key(LEAGUES[i].1) == "soccer" {
                 FOOTBALL.iter().find(|r| r.0 == i).unwrap().4
             } else {
                 LEAGUES[i].0
             };
-            let row = ui
-                .push_id(i, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.;
-                        let (handle, hit) = ui.allocate_exact_size(vec2(18., 34.), Sense::drag());
-                        for dx in [-2.5, 2.5] {
-                            for dy in [-5., 0., 5.] {
-                                ui.painter().circle_filled(
-                                    handle.center() + vec2(dx, dy),
-                                    1.3,
-                                    Color32::GRAY,
-                                );
-                            }
+            let text = ui.painter().layout(
+                label.to_owned(),
+                TextStyle::Body.resolve(ui.style()),
+                ui.visuals().text_color(),
+                (width - 110.).max(1.),
+            );
+            let (_, r) = ui.allocate_space(vec2(width, 34_f32.max(text.size().y + 8.)));
+            let id = ui.id().with(("competition", i));
+            let grip = Rect::from_min_size(r.min, vec2(28., r.height()));
+            let hit = ui
+                .interact(grip, id, Sense::drag())
+                .on_hover_cursor(CursorIcon::Grab);
+            if hit.dragged() || hit.drag_stopped() {
+                if let Some(pt) = hit.interact_pointer_pos() {
+                    let origin = ui.input(|x| x.pointer.press_origin()).unwrap_or(pt);
+                    let offset = ui.data_mut(|d| {
+                        if hit.drag_started() {
+                            d.insert_temp(id.with("offset"), origin.y - r.center().y);
                         }
-                        hit.dnd_set_drag_payload(i);
-                        if hit.dragged() {
-                            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-                            if let Some(pt) = ui.ctx().pointer_hover_pos() {
-                                let p =
-                                    ui.ctx().layer_painter(LayerId::new(Order::Tooltip, hit.id));
-                                let text = p.layout_no_wrap(
-                                    label.to_owned(),
-                                    FontId::proportional(14.),
-                                    Color32::WHITE,
-                                );
-                                let r = Rect::from_center_size(pt, text.size() + vec2(28., 16.));
-                                p.rect_filled(r, 10, Color32::from_rgb(42, 47, 57));
-                                p.galley(r.min + vec2(14., 8.), text, Color32::WHITE);
-                                let clip = ui.clip_rect();
-                                if pt.y < clip.top() + 24. {
-                                    ui.scroll_with_delta(vec2(0., 8.));
-                                } else if pt.y > clip.bottom() - 24. {
-                                    ui.scroll_with_delta(vec2(0., -8.));
-                                }
-                            }
+                        d.get_temp::<f32>(id.with("offset")).unwrap_or_default()
+                    });
+                    drag = Some((index, pt.y - offset, hit.drag_stopped()));
+                    if hit.dragged() {
+                        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                        let clip = ui.clip_rect();
+                        if pt.y < clip.top() + 24. {
+                            ui.scroll_with_delta(vec2(0., 8.));
+                        } else if pt.y > clip.bottom() - 24. {
+                            ui.scroll_with_delta(vec2(0., -8.));
                         }
-                        hit.on_hover_cursor(CursorIcon::Grab);
-                        let (logo, _) = ui.allocate_exact_size(Vec2::splat(22.), Sense::hover());
-                        if ui.is_rect_visible(logo) {
-                            self.art
-                                .push((logo, ui.clip_rect(), Some(i), String::new()));
-                        }
-                        self.check(ui, i, label);
-                    })
-                    .response
+                    }
+                }
+            }
+            rows.push((r, id, label, hit.hovered()));
+        }
+        if rows.is_empty() {
+            return;
+        }
+        let top = rows[0].0.top();
+        let mut order: Vec<_> = (0..rows.len()).collect();
+        let mut target = 0;
+        if let Some((from, y, _)) = drag {
+            target = rows
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| {
+                    (a.0.center().y - y)
+                        .abs()
+                        .total_cmp(&(b.0.center().y - y).abs())
                 })
-                .inner;
-            if let Some(src) = row.dnd_hover_payload::<usize>() {
-                if *src != i && ids.contains(&src) {
-                    ui.painter().hline(
-                        row.rect.x_range(),
-                        row.rect.center().y
-                            + if self.priority_list.iter().position(|x| *x == *src)
-                                < self.priority_list.iter().position(|x| *x == i)
-                            {
-                                row.rect.height() / 2.
-                            } else {
-                                -row.rect.height() / 2.
-                            },
-                        Stroke::new(2_f32, ui.visuals().hyperlink_color),
+                .unwrap()
+                .0;
+            order.remove(from);
+            order.push(from);
+            let slot = rows[target].0;
+            ui.painter()
+                .rect_filled(slot, 9, accent.gamma_multiply(0.09));
+        }
+        for idx in order {
+            let (base, id, label, hover) = rows[idx];
+            let i = sorted[idx];
+            let mut lifted = false;
+            let mut dest = base.top();
+            if let Some((from, y, _)) = drag {
+                let step = rows[from].0.height() + gap;
+                if idx == from {
+                    lifted = true;
+                    dest = (y - base.height() / 2.).clamp(
+                        top,
+                        (rows.last().unwrap().0.bottom() - base.height()).max(top),
+                    );
+                } else if idx > from && idx <= target {
+                    dest -= step;
+                } else if idx < from && idx >= target {
+                    dest += step;
+                }
+            }
+            let anim = ui.ctx().animate_value_with_time(
+                id.with("position"),
+                dest - top,
+                if lifted { 0.001 } else { 0.16 },
+            );
+            let r = base.translate(vec2(
+                0.,
+                if lifted { dest } else { top + anim } - base.top(),
+            ));
+            let p = ui.painter();
+            if lifted {
+                p.rect_filled(
+                    r.translate(vec2(0., 4.)).expand(2.),
+                    10,
+                    Color32::from_black_alpha(90),
+                );
+                p.rect_filled(r, 9, ui.visuals().panel_fill);
+                p.rect_filled(r, 9, accent.gamma_multiply(0.15));
+                p.rect_stroke(r, 9, Stroke::new(1_f32, accent), StrokeKind::Inside);
+            }
+            for dx in [-2.5, 2.5] {
+                for dy in [-5., 0., 5.] {
+                    p.circle_filled(
+                        r.left_center() + vec2(14. + dx, dy),
+                        1.5,
+                        if lifted || hover {
+                            accent
+                        } else {
+                            Color32::GRAY
+                        },
                     );
                 }
             }
-            if let Some(src) = row.dnd_release_payload::<usize>() {
-                if ids.contains(&src) {
-                    moved = Some((*src, i));
-                }
+            let logo = Rect::from_center_size(r.left_center() + vec2(39., 0.), Vec2::splat(22.));
+            if ui.is_rect_visible(logo) {
+                self.art
+                    .push((logo, ui.clip_rect(), Some(i), String::new()));
             }
+            let mut child = ui.new_child(
+                UiBuilder::new()
+                    .id_salt(id)
+                    .max_rect(Rect::from_min_max(r.min + vec2(56., 0.), r.max))
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            child.spacing_mut().interact_size.y = r.height();
+            self.check(&mut child, i, label);
         }
-        if let Some((a, b)) = moved {
-            self.reorder(a, b);
+        if let Some((from, _, true)) = drag {
+            self.reorder(sorted[from], sorted[target]);
         }
     }
     fn branch(&mut self, ui: &mut Ui, key: &str, accent: Color32) {
@@ -1195,6 +1254,62 @@ mod tests {
             selection.expanded.contains("Europe/England") && selection.expanded.contains("Europe")
         );
         assert_eq!(selection.saved(), saved);
+    }
+    #[test]
+    fn competition_drag_follows_pointer_and_preserves_selection() {
+        let ctx = Context::default();
+        let mut selection = Selection::load(&Value::Null);
+        let ids: Vec<_> = selection
+            .priority_list
+            .iter()
+            .copied()
+            .filter(|&i| sport_key(LEAGUES[i].1) == "basketball")
+            .take(3)
+            .collect();
+        let before = selection.enabled.clone();
+        let mut frame = |events| {
+            selection.art.clear();
+            let _ = ctx.run(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        style::form_spacing(ui);
+                        selection.choices(ui, &ids);
+                    });
+                },
+            );
+            selection
+                .art
+                .iter()
+                .map(|(r, _, i, _)| (i.unwrap(), r.center() - vec2(25., 0.)))
+                .collect::<Vec<_>>()
+        };
+        let press = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        let rows = frame(vec![]);
+        let from = rows[2].1;
+        let to = rows[0].1;
+        frame(vec![Event::PointerMoved(from), press(from, true)]);
+        let lifted = frame(vec![Event::PointerMoved(to)]);
+        assert_eq!(lifted.last(), Some(&(ids[2], to)));
+        frame(vec![press(to, false)]);
+        assert_eq!(selection.enabled, before);
+        assert_eq!(
+            selection
+                .priority_list
+                .iter()
+                .filter(|i| ids.contains(i))
+                .copied()
+                .collect::<Vec<_>>(),
+            [ids[2], ids[0], ids[1]]
+        );
     }
     #[test]
     fn drag_fighting_to_second() {

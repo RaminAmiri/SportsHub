@@ -44,7 +44,7 @@ pub fn icon() -> IconData {
         rgba: im.into_raw(),
     }
 }
-fn mix(a: Color32, b: Color32, f: f32) -> Color32 {
+pub fn mix(a: Color32, b: Color32, f: f32) -> Color32 {
     let channel = |x: u8, y: u8| (x as f32 * (1. - f) + y as f32 * f) as u8;
     Color32::from_rgb(
         channel(a.r(), b.r()),
@@ -240,7 +240,7 @@ pub fn form_spacing(ui: &mut Ui) {
 }
 
 // Symmetric travel lets a switch reverse smoothly even mid-animation.
-fn spring(t: f32) -> f32 {
+pub fn spring(t: f32) -> f32 {
     t - 0.24 * (std::f32::consts::TAU * t).sin()
 }
 pub fn switch(ui: &mut Ui, value: &mut bool, label: &str, wide: bool) -> Response {
@@ -267,7 +267,7 @@ pub fn switch(ui: &mut Ui, value: &mut bool, label: &str, wide: bool) -> Respons
     }
     hit.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *value, label));
     let hit = hit.on_hover_cursor(CursorIcon::PointingHand);
-    let t = ui.ctx().animate_bool_with_time(hit.id, *value, 0.22);
+    let t = ui.ctx().animate_bool_with_time(hit.id, *value, 0.30);
     if ui.is_rect_visible(r) {
         let p = ui.painter();
         let accent = ui.visuals().hyperlink_color;
@@ -302,8 +302,14 @@ pub fn switch(ui: &mut Ui, value: &mut bool, label: &str, wide: bool) -> Respons
             );
         }
         let thumb = center + vec2(16. * (spring(t) - 0.5), 0.);
-        p.circle_filled(thumb + vec2(0., 1.), 8.5, Color32::from_black_alpha(40));
-        p.circle_filled(thumb, 8., mix(Color32::WHITE, rgb(0x15171b), t));
+        let stretch = 8. * t * (1. - t);
+        let knob = Rect::from_center_size(thumb, vec2(16. + 2. * stretch, 16.));
+        p.rect_filled(
+            knob.translate(vec2(0., 1.)).expand(0.5),
+            9,
+            Color32::from_black_alpha(45),
+        );
+        p.rect_filled(knob, 8, mix(Color32::WHITE, rgb(0x15171b), t));
         p.galley(
             pos2(
                 r.left() + if wide { 6. } else { 48. },

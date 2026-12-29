@@ -489,17 +489,56 @@ impl App {
 }
 const FIELD_WIDTH: f32 = 152.;
 fn pair(ui: &mut Ui, value: &mut bool, labels: [&str; 2], width: f32, first: bool) {
-    for option in [first, !first] {
+    let w = width.min((ui.available_width() / 2.).max(60.));
+    let (bar, _) =
+        ui.allocate_exact_size(vec2(w * 2., ui.spacing().interact_size.y), Sense::hover());
+    let id = ui.id().with(labels);
+    let t = ui.ctx().animate_bool_with_time(id, *value != first, 0.32);
+    let p = ui.painter();
+    p.rect_filled(bar, 10, Color32::from_white_alpha(10));
+    let accent = ui.visuals().hyperlink_color;
+    let slider = Rect::from_center_size(
+        bar.center() + vec2(w * (style::spring(t) - 0.5), 0.),
+        vec2(w - 4. + w * 0.6 * t * (1. - t), bar.height() - 4.),
+    );
+    p.rect_filled(slider, 8, accent.gamma_multiply(0.22));
+    for (i, option) in [first, !first].into_iter().enumerate() {
         let label = labels[usize::from(option)];
-        if ui
-            .add_sized(
-                [width, ui.spacing().interact_size.y],
-                SelectableLabel::new(*value == option, label),
+        let r = Rect::from_min_size(bar.min + vec2(i as f32 * w, 0.), vec2(w, bar.height()));
+        let hit = ui
+            .interact(r, id.with(i), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        hit.widget_info(|| {
+            WidgetInfo::selected(
+                WidgetType::RadioButton,
+                ui.is_enabled(),
+                *value == option,
+                label,
             )
-            .clicked()
-        {
+        });
+        if hit.clicked() {
             *value = option;
         }
+        if hit.has_focus() {
+            p.rect_stroke(r, 9, Stroke::new(1_f32, accent), StrokeKind::Inside);
+        }
+        p.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(14_f32.min(w / 7.)),
+            style::mix(
+                ui.visuals().weak_text_color(),
+                ui.visuals().text_color(),
+                if hit.hovered() {
+                    1.
+                } else if i == 0 {
+                    1. - t
+                } else {
+                    t
+                },
+            ),
+        );
     }
 }
 fn field_row(ui: &mut Ui, title: &str, controls: impl FnOnce(&mut Ui)) {

@@ -4,9 +4,9 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
-## Version 0.55.0
+## Version 0.56.0
 
-Polish settings layouts, isolate guide editing and add sport icons.
+Drag competitions with live row previews and enjoy smoother tabs and switches.
 
 ## Version 0.54.0
 
