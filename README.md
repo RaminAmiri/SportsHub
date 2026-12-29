@@ -4,6 +4,14 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.49.0
+
+Rank matching streams by preferred broadcaster, language tags and picture quality.
+
+## Version 0.49.0
+
+Rank matching streams by preferred broadcaster, language tags and picture quality.
+
 ## Version 0.48.0 — Interface polish
 
 Soft tab transitions, aligned headings, match-shaped loading placeholders and direct recovery from empty schedules.
