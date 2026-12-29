@@ -83,7 +83,12 @@ impl App {
     }
     fn tune(&mut self) {
         if self.player.is_none() {
-            self.player = player::Player::new()
+            self.player = player::Player::new();
+            if self.playback.remember {
+                if let Some(p) = &self.player {
+                    p.send(&["set", "volume", &self.playback.volume.to_string()]);
+                }
+            }
         }
         let c = &self.live.queue[self.live.index];
         let Some(p) = &self.player else {
@@ -108,7 +113,19 @@ impl App {
         self.live.failed_load = !p.send(&["loadfile", &c.url, "replace"]);
         p.send(&["set", "pause", "no"]);
     }
+    pub(super) fn remember_volume(&mut self) {
+        if self.playback.remember && !self.playing.is_empty() {
+            if let Some(v) = self.player.as_ref().and_then(|p| p.number("volume")) {
+                let value = v.round().clamp(0., 100.) as u8;
+                if value != self.playback.volume {
+                    self.playback.volume = value;
+                    self.save_config();
+                }
+            }
+        }
+    }
     pub(super) fn stop_video(&mut self) {
+        self.remember_volume();
         if let Some(p) = &self.player {
             p.send(&["stop"]);
         }

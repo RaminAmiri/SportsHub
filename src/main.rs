@@ -228,7 +228,7 @@ struct App {
     browser: channels::Browser,
     hide: bool,
     section: Section,
-    settings_search: String,
+    key_editor: Option<settings::KeyEditor>,
     clearing: bool,
     window_size: Option<[f32; 2]>,
     position: Option<[i32; 2]>,
@@ -376,7 +376,7 @@ impl App {
             browser: Default::default(),
             hide: p["hide"].as_bool().unwrap_or(false),
             section: Section::General,
-            settings_search: String::new(),
+            key_editor: None,
             clearing: false,
             window_size: None,
             position: serde_json::from_value(
@@ -402,7 +402,7 @@ impl App {
                 .unwrap_or(180),
             buffer_seconds: p["buffer_seconds"]
                 .as_u64()
-                .filter(|v| [5, 10, 15, 20, 30, 45, 60, 90, 120].contains(v))
+                .filter(|v| (5..=120).contains(v))
                 .unwrap_or(20),
             guide_tick: Instant::now(),
             sync_failures: 0,
@@ -571,7 +571,7 @@ impl App {
         app
     }
     fn save_config(&mut self) {
-        let mut v = json!({"league_order":self.selection.league_order(),"region":self.selection.place().0,"country":self.selection.place().1,"keys":self.shortcuts_map,"tray":self.tray_enabled,"auto_check":self.auto_check,"hud_ms":self.playback.hud_ms,"skip_secs":self.playback.skip_secs,"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"ambient":self.ambient.saved(),"hide":self.hide,"teams":self.fav,"pins":self.pins});
+        let mut v = json!({"league_order":self.selection.league_order(),"region":self.selection.place().0,"country":self.selection.place().1,"keys":self.shortcuts_map,"tray":self.tray_enabled,"auto_check":self.auto_check,"wheel":self.playback.wheel,"double_full":self.playback.double_full,"remember_volume":self.playback.remember,"volume":self.playback.volume,"hud_ms":self.playback.hud_ms,"skip_secs":self.playback.skip_secs,"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"ambient":self.ambient.saved(),"hide":self.hide,"teams":self.fav,"pins":self.pins});
         if !dir().join("sources.bin").exists() && self.source.configured() {
             let old = read_json(dir().join("preferences.json"));
             if old["playlist"].is_string() {
@@ -2097,7 +2097,9 @@ impl eframe::App for App {
         }
         if !cinema {
             self.window_strip(ctx);
-            if ctx.input(|i| i.viewport().fullscreen == Some(true) && i.key_pressed(Key::Escape))
+            if self.key_editor.is_none()
+                && ctx
+                    .input(|i| i.viewport().fullscreen == Some(true) && i.key_pressed(Key::Escape))
                 && !ctx.memory(|m| m.any_popup_open())
             {
                 ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
@@ -2202,6 +2204,7 @@ impl eframe::App for App {
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         if !self.diagnostics {
+            self.remember_volume();
             if let Some(size) = self.window_size {
                 let _ = storage::atomic(
                     &dir().join("window.json"),

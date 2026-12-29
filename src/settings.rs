@@ -33,6 +33,10 @@ const SKIP: [(u64, &str); 4] = [
 ];
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Playback {
+    pub wheel: bool,
+    pub double_full: bool,
+    pub remember: bool,
+    pub volume: u8,
     pub hud_ms: u64,
     pub skip_secs: u64,
 }
@@ -46,6 +50,10 @@ impl Playback {
                 .0
         };
         Self {
+            wheel: v["wheel"].as_bool().unwrap_or(false),
+            double_full: v["double_full"].as_bool().unwrap_or(true),
+            remember: v["remember_volume"].as_bool().unwrap_or(false),
+            volume: v["volume"].as_u64().unwrap_or(100).min(100) as u8,
             hud_ms: option("hud_ms", &HIDE),
             skip_secs: option("skip_secs", &SKIP),
         }
@@ -59,15 +67,17 @@ fn playback_preferences() {
     let old = Playback::load(&Value::Null);
     assert!(old.show_controls(2.7) && !old.show_controls(2.8));
     assert_eq!(old.skip_secs, 10);
+    assert!(old.double_full && !old.remember && !old.wheel);
+    assert_eq!(Playback::load(&json!({"volume":200})).volume, 100);
     let saved = Playback::load(&json!({"hud_ms":0,"skip_secs":15}));
     assert!(saved.show_controls(100.));
     assert_eq!(saved.skip_secs, 15);
     assert!(Playback::load(&json!({"hud_ms":1,"skip_secs":999})) == old);
 }
 fn preference(ui: &mut Ui, name: &str, value: &mut u64, items: &[(u64, &str)]) {
-    field_row(ui, name, |ui| {
+    setting_row(ui, name, "", |ui| {
         ComboBox::from_id_salt(name)
-            .width(FIELD_WIDTH)
+            .width(134.)
             .selected_text(
                 items
                     .iter()
@@ -91,7 +101,7 @@ impl App {
         ui.visuals_mut().widgets.hovered.corner_radius = CornerRadius::same(9);
         ui.visuals_mut().widgets.active.corner_radius = CornerRadius::same(9);
         let before = self.section;
-        let wide = ui.available_width() >= 850. && ui.available_height() > 418.;
+        let wide = ui.available_width() >= 850. && ui.available_height() > 360.;
         let title = |s| SECTIONS.iter().find(|r| r.0 == s).unwrap().1;
         if wide {
             let r = ui.available_rect_before_wrap();
@@ -109,34 +119,8 @@ impl App {
                     ui.heading("Settings");
                 });
                 ui.add_space(10.);
-                ui.horizontal(|ui| {
-                    let clear = !self.settings_search.is_empty();
-                    let input = ui.add_sized(
-                        [nav.width() - if clear { 42. } else { 0. }, 34.],
-                        TextEdit::singleline(&mut self.settings_search)
-                            .hint_text("Search settings"),
-                    );
-                    if clear && ui.small_button("×").on_hover_text("Clear search").clicked() {
-                        self.settings_search.clear();
-                    }
-                    if input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                        if let Some((id, _, _)) = SECTIONS
-                            .into_iter()
-                            .find(|row| matches_query(row.0, &self.settings_search))
-                        {
-                            self.section = id;
-                        }
-                    }
-                });
-                ui.add_space(10.);
-                let visible: Vec<_> = SECTIONS
-                    .into_iter()
-                    .filter(|row| matches_query(row.0, &self.settings_search))
-                    .collect();
-                if visible.is_empty() {
-                    ui.weak("No matching settings");
-                }
-                if let Some(index) = visible.iter().position(|row| row.0 == self.section) {
+
+                if let Some(index) = SECTIONS.iter().position(|row| row.0 == self.section) {
                     let offset = ui.ctx().animate_value_with_time(
                         Id::new("settings-rail"),
                         index as f32,
@@ -155,7 +139,7 @@ impl App {
                     );
                 }
                 ui.spacing_mut().item_spacing.y = 4.;
-                for (id, name, icon) in visible {
+                for (id, name, icon) in SECTIONS {
                     let selected = self.section == id;
                     let (rect, response) =
                         ui.allocate_exact_size(vec2(nav.width(), 40.), Sense::click());
@@ -237,6 +221,79 @@ impl App {
             ui.separator();
             self.transition(ui, before);
         }
+        if self.section == Section::Playback {
+            if let Some(mut edit) = self.key_editor {
+                let mut close = false;
+                let old = self.shortcuts_map;
+                let ctx = ui.ctx();
+                let modal = Modal::new(Id::new("shortcut-editor"))
+                    .frame(
+                        Frame::NONE
+                            .fill(self.paper())
+                            .inner_margin(18)
+                            .corner_radius(16),
+                    )
+                    .show(ctx, |ui| {
+                        ui.set_width((ctx.screen_rect().width() - 62.).min(330.));
+                        ui.heading(ACTIONS[edit.action]);
+                        ui.add_space(6.);
+                        if let Some((other, key)) = edit.conflict {
+                            ui.label(format!(
+                                "{} is assigned to {}. Swap it with {}?",
+                                KEYS[key].name(),
+                                ACTIONS[other],
+                                KEYS[self.shortcuts_map[edit.action]].name()
+                            ));
+                            if ui.button("Swap shortcuts").clicked() {
+                                self.shortcuts_map.swap(edit.action, other);
+                                close = true;
+                            }
+                        } else {
+                            let pulse = ui.input(|i| (i.time * 5.).sin() as f32 * 0.2 + 0.8);
+                            ui.colored_label(
+                                self.accent().gamma_multiply(pulse),
+                                "Press a letter or Space",
+                            );
+                            ctx.request_repaint_after(Duration::from_millis(35));
+                            if edit.invalid {
+                                ui.label("Use A–Z or Space without modifiers.");
+                            }
+                        }
+                        if ui.button("Cancel").clicked() {
+                            close = true;
+                        }
+                    });
+                if modal.should_close() {
+                    close = true;
+                }
+                if !close && ui.input(|i| i.focused) {
+                    if let Some((key, plain)) = ui.input(|i| {
+                        i.events.iter().find_map(|e| match e {
+                            Event::Key {
+                                key,
+                                pressed: true,
+                                repeat: false,
+                                modifiers,
+                                ..
+                            } => Some((*key, modifiers.is_none())),
+                            _ => None,
+                        })
+                    }) {
+                        if key == Key::Escape {
+                            close = true;
+                        } else if key != Key::Enter {
+                            close = edit.assign(&mut self.shortcuts_map, key, plain);
+                        }
+                    }
+                }
+                self.key_editor = (!close).then_some(edit);
+                if old != self.shortcuts_map {
+                    self.save_config();
+                }
+            }
+        } else {
+            self.key_editor = None;
+        }
         if self.section != before {
             if before == Section::Iptv && !self.saving_source {
                 self.reset_editor();
@@ -264,6 +321,197 @@ impl App {
         page.shrink_clip_rect(rect);
         page.set_opacity(1. - gap * 0.75);
         self.settings_body(&mut page);
+    }
+    fn player_preferences(&mut self, ui: &mut Ui) {
+        let accent = self.accent();
+        let old = self.playback;
+        group(ui, "Player controls", accent, |ui| {
+            preference(ui, "Hide controls", &mut self.playback.hud_ms, &HIDE);
+            preference(ui, "Skip interval", &mut self.playback.skip_secs, &SKIP);
+            ui.separator();
+            toggle_row(
+                ui,
+                "Double-click for fullscreen",
+                "",
+                &mut self.playback.double_full,
+            );
+            toggle_row(ui, "Scroll to adjust volume", "", &mut self.playback.wheel);
+            toggle_row(
+                ui,
+                "Remember volume",
+                "Restore the last level when SportsHub opens.",
+                &mut self.playback.remember,
+            );
+        });
+        if old != self.playback {
+            self.save_config();
+        }
+        group(ui, "Streaming", accent, |ui| {
+            let detail = self
+                .player
+                .as_ref()
+                .filter(|_| !self.playing.is_empty())
+                .map(|p| {
+                    format!(
+                        "Active decoder · {}",
+                        p.property("hwdec-current")
+                            .filter(|m| m != "no")
+                            .unwrap_or_else(|| "Software".into())
+                    )
+                })
+                .unwrap_or_else(|| "Use the GPU when available.".into());
+            if toggle_row(ui, "Hardware decoding", &detail, &mut self.hardware) {
+                if let Some(p) = &self.player {
+                    p.send(&[
+                        "set",
+                        "hwdec",
+                        if self.hardware { "auto-copy" } else { "no" },
+                    ]);
+                }
+                self.save_config();
+            }
+            ui.separator();
+            let old = self.buffer_seconds;
+            ui.horizontal(|ui| {
+                ui.strong("Live buffer");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.colored_label(accent, format!("{} seconds", self.buffer_seconds));
+                });
+            });
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.;
+                let w = ((ui.available_width() - 16.) / 5.).floor();
+                ui.horizontal(|ui| {
+                    for n in [5, 10, 20, 30, 60] {
+                        if ui
+                            .add_sized(
+                                [w, 32.],
+                                SelectableLabel::new(n == self.buffer_seconds, format!("{n}s")),
+                            )
+                            .clicked()
+                        {
+                            self.buffer_seconds = n;
+                        }
+                    }
+                });
+            });
+            ui.scope(|ui| {
+                ui.spacing_mut().interact_size.y = 20.;
+                ui.spacing_mut().slider_width = ui.available_width() - 2.;
+                ui.add(
+                    Slider::new(&mut self.buffer_seconds, 5..=120)
+                        .show_value(false)
+                        .trailing_fill(true),
+                );
+            });
+            if old != self.buffer_seconds {
+                if let Some(p) = &self.player {
+                    p.configure_buffer(self.buffer_seconds);
+                }
+                ui.data_mut(|d| d.insert_temp(Id::new("buffer-changed"), true));
+            }
+            if !ui.input(|i| i.pointer.any_down())
+                && ui
+                    .data_mut(|d| d.remove_temp::<bool>(Id::new("buffer-changed")))
+                    .unwrap_or(false)
+            {
+                self.save_config();
+            }
+            if let Some((p, start, end, now)) = self
+                .player
+                .as_ref()
+                .filter(|_| !self.playing.is_empty())
+                .and_then(|p| {
+                    let (start, end) = p.range()?;
+                    Some((p, start, end, p.seconds()?))
+                })
+            {
+                ui.weak(format!(
+                    "{:.0}s buffered  ·  {:.0}s behind live",
+                    end - start,
+                    (end - now).max(0.)
+                ));
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_sized(
+                            [76., ui.spacing().interact_size.y],
+                            Button::new(format!("−{} s", self.playback.skip_secs)),
+                        )
+                        .clicked()
+                    {
+                        p.seek((now - self.playback.skip_secs as f64).max(start));
+                    }
+                    if ui
+                        .add_sized(
+                            [76., ui.spacing().interact_size.y],
+                            Button::new(format!("+{} s", self.playback.skip_secs)),
+                        )
+                        .clicked()
+                    {
+                        p.seek((now + self.playback.skip_secs as f64).min(end));
+                    }
+                    if ui.button("Go live").clicked() {
+                        p.seek(end);
+                        p.send(&["set", "pause", "no"]);
+                    }
+                });
+            } else {
+                ui.colored_label(
+                    Color32::from_gray(186),
+                    "How far ahead to buffer when the stream allows it.",
+                );
+            }
+        });
+    }
+    fn keyboard_preferences(&mut self, ui: &mut Ui) {
+        let accent = self.accent();
+        group(ui, "Keyboard shortcuts", accent, |ui| {
+            ui.label("Click a key to change it.");
+            for (i, label) in ACTIONS.iter().enumerate() {
+                setting_row(ui, label, "", |ui| {
+                    let active = self.key_editor.is_some_and(|e| e.action == i);
+                    let btn =
+                        Button::new(RichText::new(KEYS[self.shortcuts_map[i]].name()).strong())
+                            .corner_radius(8)
+                            .stroke(Stroke::new(
+                                1_f32,
+                                if active {
+                                    accent
+                                } else {
+                                    Color32::from_gray(85)
+                                },
+                            ));
+                    if ui.add_sized([82., 34.], btn).clicked() {
+                        self.key_editor = Some(KeyEditor {
+                            action: i,
+                            conflict: None,
+                            invalid: false,
+                        });
+                    }
+                });
+            }
+            ui.separator();
+            for (label, key) in [
+                ("Seek", "←   →"),
+                ("Volume", "↑   ↓"),
+                ("Exit fullscreen", "Esc"),
+            ] {
+                setting_row(ui, label, "", |ui| {
+                    ui.add_sized([82., 30.], Label::new(RichText::new(key).color(accent)));
+                });
+            }
+            ui.separator();
+            if ui
+                .add_enabled(
+                    self.shortcuts_map != DEFAULT_KEYS,
+                    Button::new("Reset shortcuts"),
+                )
+                .clicked()
+            {
+                self.shortcuts_map = DEFAULT_KEYS;
+                self.save_config();
+            }
+        });
     }
     fn settings_body(&mut self, ui: &mut Ui) {
         if self.section == Section::Sports {
@@ -355,139 +603,26 @@ impl App {
                     });
                 }
                 Section::Playback => {
-                    ui.strong("Player controls");
-                    let old = self.playback;
-                    preference(ui, "Hide controls", &mut self.playback.hud_ms, &HIDE);
-                    preference(ui, "Skip interval", &mut self.playback.skip_secs, &SKIP);
-                    if old != self.playback {
-                        self.save_config();
-                    }
-                    divider(ui);
-                    let mut hardware = self.hardware;
-                    if style::switch(ui, &mut hardware, "Hardware decoding", false).changed() {
-                        self.hardware = hardware;
-                        if let Some(p) = &self.player {
-                            p.send(&["set", "hwdec", if hardware { "auto-copy" } else { "no" }]);
-                        }
-                        self.save_config();
-                    }
-                    if let Some(p) = self.player.as_ref().filter(|_| !self.playing.is_empty()) {
-                        let decoder = p
-                            .property("hwdec-current")
-                            .filter(|m| m != "no")
-                            .unwrap_or_else(|| "Software".into());
-                        ui.weak(format!("Active decoder  ·  {decoder}"));
-                    } else {
-                        ui.weak("Use the graphics processor when available.");
-                    }
-                    divider(ui);
-                    ui.strong("Live buffer");
-                    let before = self.buffer_seconds;
-                    field_row(ui, "Target duration", |ui| {
-                        ComboBox::from_id_salt("buffer-duration")
-                            .width(FIELD_WIDTH)
-                            .selected_text(format!("{} seconds", self.buffer_seconds))
-                            .show_ui(ui, |ui| {
-                                for n in [5, 10, 15, 20, 30, 45, 60, 90, 120] {
-                                    ui.selectable_value(
-                                        &mut self.buffer_seconds,
-                                        n,
-                                        format!("{n} seconds"),
-                                    );
-                                }
+                    if ui.available_width() >= 800. {
+                        let width = (ui.available_width() - 22.) * 0.5;
+                        ui.horizontal_top(|ui| {
+                            ui.allocate_ui_with_layout(
+                                vec2(width, 0.),
+                                Layout::top_down(Align::Min),
+                                |ui| {
+                                    ui.set_width(width);
+                                    self.player_preferences(ui);
+                                },
+                            );
+                            ui.add_space(2.);
+                            ui.vertical(|ui| {
+                                ui.set_width(ui.available_width());
+                                self.keyboard_preferences(ui);
                             });
-                    });
-                    if before != self.buffer_seconds {
-                        if let Some(p) = &self.player {
-                            p.configure_buffer(self.buffer_seconds);
-                        }
-                        self.save_config();
-                    }
-                    if let Some((p, start, end, now)) = self
-                        .player
-                        .as_ref()
-                        .filter(|_| !self.playing.is_empty())
-                        .and_then(|p| {
-                            let (start, end) = p.range()?;
-                            Some((p, start, end, p.seconds()?))
-                        })
-                    {
-                        ui.weak(format!(
-                            "{:.0}s buffered  ·  {:.0}s behind live",
-                            end - start,
-                            (end - now).max(0.)
-                        ));
-                        ui.horizontal_wrapped(|ui| {
-                            if ui
-                                .add_sized(
-                                    [76., ui.spacing().interact_size.y],
-                                    Button::new("−10 s"),
-                                )
-                                .clicked()
-                            {
-                                p.seek((now - 10.).max(start));
-                            }
-                            if ui
-                                .add_sized(
-                                    [76., ui.spacing().interact_size.y],
-                                    Button::new("+10 s"),
-                                )
-                                .clicked()
-                            {
-                                p.seek((now + 10.).min(end));
-                            }
-                            if ui.button("Go live").clicked() {
-                                p.seek(end);
-                                p.send(&["set", "pause", "no"]);
-                            }
                         });
                     } else {
-                        ui.weak("Start a stream that supports seeking to use the buffer.");
-                    }
-                    divider(ui);
-                    ui.strong("Keyboard shortcuts");
-                    let before = self.shortcuts_map;
-                    for (i, label) in [
-                        "Play / pause",
-                        "Mute",
-                        "Fullscreen",
-                        "Picture in picture",
-                        "Go live",
-                    ]
-                    .iter()
-                    .enumerate()
-                    {
-                        field_row(ui, label, |ui| {
-                            ComboBox::from_id_salt(("keys", i))
-                                .width(FIELD_WIDTH)
-                                .selected_text(KEYS[self.shortcuts_map[i]].name())
-                                .show_ui(ui, |ui| {
-                                    for (n, key) in KEYS.iter().enumerate() {
-                                        if ui
-                                            .selectable_label(
-                                                self.shortcuts_map[i] == n,
-                                                key.name(),
-                                            )
-                                            .clicked()
-                                        {
-                                            if let Some(other) =
-                                                self.shortcuts_map.iter().position(|v| *v == n)
-                                            {
-                                                self.shortcuts_map.swap(i, other);
-                                            } else {
-                                                self.shortcuts_map[i] = n;
-                                            }
-                                        }
-                                    }
-                                });
-                        });
-                    }
-                    ui.weak("← →  Seek      ↑ ↓  Volume      Esc  Exit fullscreen");
-                    if ui.small_button("Reset shortcuts").clicked() {
-                        self.shortcuts_map = DEFAULT_KEYS;
-                    }
-                    if before != self.shortcuts_map {
-                        self.save_config();
+                        self.player_preferences(ui);
+                        self.keyboard_preferences(ui);
                     }
                 }
                 Section::Iptv => self.iptv_settings(ui),
@@ -609,27 +744,6 @@ fn divider(ui: &mut Ui) {
     ui.add_space(9.);
 }
 
-fn matches_query(id: Section, query: &str) -> bool {
-    let words=match id{
-        Section::General=>"general desktop tray system startup updates scores matches hide refresh cache storage data",
-        Section::Sports=>"sports leagues competitions countries order football",
-        Section::Playback=>"playback shortcuts keyboard keys hardware decoding live buffer volume skip controls player fullscreen",
-        Section::Iptv=>"iptv guide epg xmltv xtream codes playlist m3u channels account refresh password stream format",
-        Section::Appearance=>"appearance colour color theme ambient motion lighting saturation brightness oled background accent scale density transparency rotation animation",
-        Section::About=>"about version updates releases licenses developer",
-    };
-    query
-        .to_lowercase()
-        .split_whitespace()
-        .all(|q| words.contains(q))
-}
-#[test]
-fn settings_search_terms() {
-    assert!(matches_query(Section::Playback, "LIVE buffer"));
-    assert!(matches_query(Section::Iptv, "  guide M3U "));
-    assert!(!matches_query(Section::Sports, "guide M3U"));
-    assert!(SECTIONS.iter().all(|(id, _, _)| matches_query(*id, "")));
-}
 fn action(ui: &mut Ui, label: &str, busy: bool, success: bool) -> bool {
     let key = ui.id().with(label);
     let now = ui.input(|i| i.time);
@@ -681,15 +795,24 @@ fn toggle_row(ui: &mut Ui, name: &str, detail: &str, value: &mut bool) -> bool {
 }
 fn setting_row(ui: &mut Ui, title: &str, detail: &str, control: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        let width = ui.available_width() - 136.;
-        ui.vertical(|ui| {
-            ui.set_width(width);
-            ui.spacing_mut().item_spacing.y = 4.;
-            ui.label(RichText::new(title).size(16.).strong());
-            if !detail.is_empty() {
+        let width = ui.available_width() - 146.;
+        if detail.is_empty() {
+            ui.allocate_ui_with_layout(
+                vec2(width, 36.),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.set_width(width);
+                    ui.add(Label::new(RichText::new(title).size(16.).strong()).wrap());
+                },
+            );
+        } else {
+            ui.vertical(|ui| {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing.y = 4.;
+                ui.label(RichText::new(title).size(16.).strong());
                 ui.colored_label(Color32::from_gray(186), detail);
-            }
-        });
+            });
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), control);
     });
 }
@@ -1208,7 +1331,56 @@ fn shared_field_geometry() {
     });
 }
 
-pub(super) const KEYS: [Key; 13] = [
+const ACTIONS: [&str; 5] = [
+    "Play / pause",
+    "Mute",
+    "Fullscreen",
+    "Picture in picture",
+    "Go live",
+];
+#[derive(Clone, Copy)]
+pub(super) struct KeyEditor {
+    action: usize,
+    conflict: Option<(usize, usize)>,
+    invalid: bool,
+}
+impl KeyEditor {
+    fn assign(&mut self, map: &mut [usize; 5], key: Key, plain: bool) -> bool {
+        self.conflict = None;
+        let Some(index) = KEYS.iter().position(|k| plain && *k == key) else {
+            self.invalid = true;
+            return false;
+        };
+        self.invalid = false;
+        if let Some(other) = map.iter().position(|&n| n == index) {
+            if other != self.action {
+                self.conflict = Some((other, index));
+                return false;
+            }
+        }
+        map[self.action] = index;
+        true
+    }
+}
+#[test]
+fn key_conflicts_require_confirmation() {
+    let mut keys = DEFAULT_KEYS;
+    let mut edit = KeyEditor {
+        action: 0,
+        conflict: None,
+        invalid: false,
+    };
+    assert!(!edit.assign(&mut keys, Key::F, true));
+    assert_eq!(edit.conflict, Some((2, 2)));
+    assert!(!edit.assign(&mut keys, Key::ArrowLeft, true));
+    assert!(!edit.assign(&mut keys, Key::Z, false));
+    assert_eq!(keys, DEFAULT_KEYS);
+    assert!(edit.assign(&mut keys, Key::Z, true));
+    assert_eq!(load_keys(&json!(keys)), keys);
+    assert_eq!(KEYS[keys[0]], Key::Z);
+}
+// Preserve indices already stored in profiles.
+pub(super) const KEYS: [Key; 27] = [
     Key::Space,
     Key::M,
     Key::F,
@@ -1222,6 +1394,20 @@ pub(super) const KEYS: [Key; 13] = [
     Key::T,
     Key::S,
     Key::G,
+    Key::A,
+    Key::C,
+    Key::D,
+    Key::E,
+    Key::I,
+    Key::N,
+    Key::O,
+    Key::Q,
+    Key::R,
+    Key::U,
+    Key::W,
+    Key::X,
+    Key::Y,
+    Key::Z,
 ];
 const DEFAULT_KEYS: [usize; 5] = [0, 1, 2, 3, 4];
 pub(super) fn load_keys(v: &Value) -> [usize; 5] {

@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.59.0
+
+Playback controls, buffer presets and keyboard remapping with explicit conflict handling. Removed sidebar search.
+
 ## Version 0.58.0
 
 Live appearance preview, animated presets, custom accents and match display preferences.

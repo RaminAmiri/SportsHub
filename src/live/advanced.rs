@@ -117,6 +117,7 @@ impl App {
     }
     pub(super) fn shortcuts(&mut self, ctx: &Context) {
         if self.playing.is_empty()
+            || self.key_editor.is_some()
             || self.show_channels
             || self.show_table
             || self.profile.is_some()

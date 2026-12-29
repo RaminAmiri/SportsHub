@@ -174,7 +174,31 @@ impl App {
                 r.shrink(9.)
             };
             let hit = ui.interact(area, Id::new("video-hit"), Sense::click());
-            if hit.double_clicked() {
+            if self.playback.wheel
+                && hit.hovered()
+                && !self.live.tools.controls
+                && !ctx.memory(|m| m.any_popup_open())
+            {
+                let delta = ctx.input(|i| {
+                    if i.modifiers.is_none() {
+                        i.raw_scroll_delta.y
+                    } else {
+                        0.
+                    }
+                });
+                if delta != 0. {
+                    if let Some(p) = &self.player {
+                        let vol = (p.number("volume").unwrap_or(100.) + 5. * delta.signum() as f64)
+                            .round()
+                            .clamp(0., 100.) as u8;
+                        p.send(&["set", "volume", &vol.to_string()]);
+                        p.send(&["set", "mute", "no"]);
+                        self.live.volume_hint = Some((now, vol));
+                        self.live.hud = Some(now);
+                    }
+                }
+            }
+            if hit.double_clicked() && self.playback.double_full {
                 self.display_mode(&ctx, !self.live.fullscreen)
             } else if hit.clicked() && visible && !self.live.loading() {
                 if let Some(p) = &self.player {
