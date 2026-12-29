@@ -1288,10 +1288,10 @@ impl App {
                     ));
                 }
             }
-            ui.add(Label::new(RichText::new(name).heading()).truncate());
+            ui.add(Label::new(RichText::new(name).size(19.).strong()).truncate());
             let (badge, _) = ui.allocate_exact_size(vec2(32., 20.), Sense::hover());
             let p = ui.painter().clone();
-            p.rect_filled(badge, 10, Color32::from_white_alpha(5));
+            p.rect_filled(badge, 10, self.accent().gamma_multiply(0.11));
             p.text(
                 badge.center(),
                 Align2::CENTER_CENTER,
@@ -1304,14 +1304,11 @@ impl App {
             let room = ui.available_width();
             if room > 72. {
                 let (line, _) = ui.allocate_exact_size(vec2(room - 72., 1.), Sense::hover());
-                for i in 0..12 {
-                    let x = line.left() + i as f32 * line.width() / 12.;
-                    p.hline(
-                        x..=x + line.width() / 12.,
-                        line.center().y,
-                        Stroke::new(1_f32, Color32::from_white_alpha(6 - i / 2)),
-                    );
-                }
+                p.hline(
+                    line.x_range(),
+                    line.center().y,
+                    Stroke::new(1_f32, self.ink().gamma_multiply(0.09)),
+                );
                 if overflow && visible {
                     for (label, dir) in [("‹", 1.), ("›", -1.)] {
                         if ui
@@ -1519,14 +1516,40 @@ impl App {
             ui.with_visual_transform(emath::TSTransform::from_translation(vec2(dx, 0.)), |ui| {
                 if games.is_empty() && self.busy {
                     let t = ui.input(|i| i.time) as f32;
-                    for i in 0..3 {
-                        let (r, _) = ui
-                            .allocate_exact_size(vec2(ui.available_width(), 110.), Sense::hover());
-                        ui.painter().rect_filled(
-                            r,
-                            16,
-                            Color32::from_white_alpha((4. + 2. * (t * 4. + i as f32).sin()) as u8),
-                        );
+                    let width = ui.available_width();
+                    let count = ((width + 12.) / 250.).floor().max(1.) as usize;
+                    let card = ((width + 12.) / count as f32 - 12.).min(278.);
+                    for row in 0..3 {
+                        let (title, _) = ui.allocate_exact_size(vec2(124., 19.), Sense::hover());
+                        ui.painter()
+                            .rect_filled(title, 9, Color32::from_white_alpha(14));
+                        let (line, _) = ui.allocate_exact_size(vec2(width, 144.), Sense::hover());
+                        for n in 0..count {
+                            let r = Rect::from_min_size(
+                                line.min + vec2(n as f32 * (card + 12.), 0.),
+                                vec2(card, 144.),
+                            );
+                            let p = ui.painter();
+                            p.rect_filled(r, 16, Color32::from_black_alpha(45));
+                            let wash = Color32::from_white_alpha(
+                                (20. + 7. * (t * 3. - n as f32 * 0.55 - row as f32).sin()) as u8,
+                            );
+                            for side in [-1., 1.] {
+                                let c = r.center() + vec2(side * card * 0.32, 0.);
+                                p.circle_filled(c, 23., wash);
+                                p.rect_filled(
+                                    Rect::from_center_size(c + vec2(0., 42.), vec2(34., 9.)),
+                                    5,
+                                    wash,
+                                );
+                            }
+                            p.rect_filled(
+                                Rect::from_center_size(r.center(), vec2(62., 19.)),
+                                9,
+                                wash,
+                            );
+                        }
+                        ui.add_space(16.);
                     }
                     ui.ctx().request_repaint_after(Duration::from_millis(50));
                 }
@@ -1535,10 +1558,24 @@ impl App {
                     self.match_banner(ui, &games);
                 }
                 if games.is_empty() && !self.busy {
-                    ui.label(if self.status.contains("unavailable") {
-                        "Schedule unavailable. Try Refresh in Settings."
-                    } else {
-                        "No matches for this date."
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(42.);
+                        if self.status.contains("unavailable") {
+                            ui.heading("Schedule unavailable");
+                            if ui.button("Try again").clicked() {
+                                self.refresh();
+                            }
+                        } else {
+                            ui.heading("No matches for this date");
+                            if date != now && ui.button("Back to today").clicked() {
+                                self.date = now;
+                                self.refresh();
+                            }
+                            if ui.button("Choose sports and leagues").clicked() {
+                                self.page = Page::Settings;
+                                self.section = Section::Sports;
+                            }
+                        }
                     });
                 }
                 self.shelf(
@@ -1948,6 +1985,17 @@ impl eframe::App for App {
                     self.overlay(ui);
                     return;
                 }
+                let slide = ctx.animate_bool_with_time(
+                    Id::new("body-transition"),
+                    self.page == Page::Settings,
+                    0.2,
+                );
+                let fade = if self.page == Page::Settings {
+                    slide
+                } else {
+                    1. - slide
+                };
+                ui.multiply_opacity(0.55 + 0.45 * fade);
                 match self.page {
                     Page::Watch => self.home(ui),
                     Page::Settings => self.settings(ui),

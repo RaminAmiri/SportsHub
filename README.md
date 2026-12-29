@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.48.0 — Interface polish
+
+Soft tab transitions, aligned headings, match-shaped loading placeholders and direct recovery from empty schedules.
+
 ## Version 0.47.0 — Playback reliability
 
 Faster source recovery, continuous window resizing, fullscreen green button and cleaner posters and startup.
