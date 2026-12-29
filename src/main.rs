@@ -198,6 +198,8 @@ struct App {
     date: NaiveDate,
     fav: HashSet<String>,
     pins: HashMap<String, String>,
+    frame_no: u64,
+    logo_use: HashMap<(String, u32), u64>,
     logos: HashMap<(String, u32), Option<(TextureHandle, bool, std::sync::Arc<ColorImage>)>>,
     waiting: HashSet<(String, u32)>,
     channels: Vec<Channel>,
@@ -331,6 +333,8 @@ impl App {
             date: today(),
             fav: selection::load_teams(&p),
             pins: serde_json::from_value(p["pins"].clone()).unwrap_or_default(),
+            frame_no: 0,
+            logo_use: HashMap::new(),
             logos: HashMap::new(),
             waiting: HashSet::new(),
             channels: vec![],
@@ -525,6 +529,15 @@ impl App {
         self.busy = true;
         self.last = Instant::now();
         let enabled = std::sync::Arc::new(self.selection.enabled.clone());
+        let date = self.date;
+        let now = today();
+        let fav = &self.fav;
+        self.games.retain(|g| {
+            (g.day() - date).num_days().abs() <= 3
+                || (g.state == 1 && (g.day() - now).num_days().abs() <= 1)
+                || fav.contains(&key(g.l, &g.a))
+                || fav.contains(&key(g.l, &g.b))
+        });
         let mut jobs = vec![];
         let mut active = HashSet::new();
         let bulk =
@@ -567,6 +580,7 @@ impl App {
         thread::spawn(move || {
             let mut cached = vec![];
             let mut recent = HashSet::new();
+            let mut first = true;
             for (l, url) in &jobs {
                 if generation.load(Ordering::Relaxed) != n {
                     return;
@@ -588,6 +602,10 @@ impl App {
                         league_art(&tx, *l, &v);
                     }
                     cached.extend(selection::unpack(&v, *l, &enabled));
+                    if first && !cached.is_empty() {
+                        first = false;
+                        let _ = tx.send(Msg::Scores(n, std::mem::take(&mut cached)));
+                    }
                 }
             }
             if !cached.is_empty() {
@@ -632,19 +650,32 @@ impl App {
         });
     }
     fn merge(&mut self, items: Vec<Game>, ctx: &Context) {
+        if items.is_empty() {
+            return;
+        }
+        let mut lookup: HashMap<_, _> = self
+            .games
+            .iter()
+            .enumerate()
+            .map(|(i, g)| ((g.l, g.id.clone()), i))
+            .collect();
         for g in items {
             if !self.selection.enabled.contains(&g.l) {
                 continue;
             }
-            if let Some(old) = self.games.iter_mut().find(|x| x.id == g.id && x.l == g.l) {
-                if old.state <= g.state {
-                    *old = g
-                }
-            } else {
-                self.games.push(g)
+            let i = *lookup
+                .entry((g.l, g.id.clone()))
+                .or_insert(self.games.len());
+            if i == self.games.len() {
+                self.games.push(g);
+            } else if self.games[i].state <= g.state {
+                self.games[i] = g;
             }
         }
         self.games.sort_by_key(|g| g.start);
+        if !self.playing.is_empty() && !self.live.in_pip() {
+            return;
+        }
         let mut priority: Vec<_> = self
             .games
             .iter()
@@ -696,6 +727,7 @@ impl App {
         self.refresh()
     }
     fn poll(&mut self, ctx: &Context) {
+        self.frame_no = ctx.cumulative_pass_nr();
         self.monitor(ctx);
         while let Ok(m) = self.rx.try_recv() {
             match m {
@@ -801,10 +833,16 @@ impl App {
                 Msg::Logo(url, b) => {
                     self.waiting.remove(&url);
                     if self.logos.len() >= 384 {
-                        for old in self.logos.keys().take(64).cloned().collect::<Vec<_>>() {
+                        let mut keys: Vec<_> = self.logos.keys().cloned().collect();
+                        keys.sort_unstable_by_key(|key| {
+                            self.logo_use.get(key).copied().unwrap_or_default()
+                        });
+                        for old in keys.into_iter().take(64) {
+                            self.logo_use.remove(&old);
                             self.logos.remove(&old);
                         }
                     }
+                    self.logo_use.insert(url.clone(), ctx.cumulative_pass_nr());
                     self.logos.insert(
                         url,
                         b.map(|(img, dark)| {
@@ -838,6 +876,7 @@ impl App {
         }
         if self.last.elapsed().as_secs() > 90 && !self.busy && !self.selection.dirty {
             self.logos.retain(|_, b| b.is_some());
+            self.logo_use.retain(|k, _| self.logos.contains_key(k));
             self.request_scores(false)
         }
         ctx.request_repaint_after(Duration::from_millis(
@@ -859,6 +898,9 @@ impl App {
         }
         let scale = ui.ctx().pixels_per_point();
         let pixels = physical_size(size, scale);
+        if let Some(last) = self.logo_use.get_mut(&(url.clone(), pixels)) {
+            *last = self.frame_no;
+        }
         if let Some(Some((texture, dark, _))) = self.logos.get(&(url.clone(), pixels)) {
             let v = texture.size_vec2();
             let origin = (pos * scale - v * 0.5).round();
@@ -879,6 +921,9 @@ impl App {
     }
     fn preload(&mut self, url: &String, pixels: u32) {
         let key = (url.clone(), pixels);
+        if let Some(last) = self.logo_use.get_mut(&key) {
+            *last = self.frame_no;
+        }
         if url.starts_with("https://")
             && !self.logos.contains_key(&key)
             && self.waiting.len() < 8

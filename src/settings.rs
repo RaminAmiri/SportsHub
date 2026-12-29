@@ -255,6 +255,7 @@ impl App {
                         {
                             let tx = self.tx.clone();
                             self.logos.clear();
+                            self.logo_use.clear();
                             thread::spawn(move || {
                                 let _ = tx.send(Msg::CacheSize(storage::trim(&dir(), 0)));
                             });

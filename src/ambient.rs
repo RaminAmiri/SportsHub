@@ -85,7 +85,7 @@ impl Ambient {
             return;
         }
         let speed = SPEEDS[self.speed].1;
-        if speed > 0. && ctx.input(|i| i.viewport().minimized != Some(true)) {
+        if speed > 0. && ctx.input(|i| i.focused && i.viewport().minimized != Some(true)) {
             *phase = (*phase + ctx.input(|i| i.unstable_dt.min(0.1)) * speed)
                 % (std::f32::consts::TAU * 100.);
             ctx.request_repaint_after(Duration::from_millis(40));
