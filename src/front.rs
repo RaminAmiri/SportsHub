@@ -150,7 +150,7 @@ impl App {
                 let t = ctx.animate_bool_with_time(
                     Id::new("settings-tab"),
                     self.page == Page::Settings,
-                    0.32,
+                    self.ambient.duration(0.32),
                 );
                 let slider = Rect::from_center_size(
                     c + vec2(81. * (style::spring(t) - 0.5), 0.),

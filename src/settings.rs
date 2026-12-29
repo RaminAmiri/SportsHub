@@ -202,7 +202,7 @@ impl App {
                 pos2(split + 30., r.top() + 14.),
                 pos2(
                     (split
-                        + if self.section == Section::Sports {
+                        + if matches!(self.section, Section::Sports | Section::Appearance) {
                             1370.
                         } else {
                             920.
@@ -254,7 +254,7 @@ impl App {
             }
             d.get_temp::<f64>(key).unwrap_or(now - 1.)
         });
-        let t = ((now - start) / 0.19).clamp(0., 1.) as f32;
+        let t = ((now - start) / self.ambient.duration(0.19) as f64).clamp(0., 1.) as f32;
         let gap = (1. - t).powi(3);
         if t < 1. {
             ui.ctx().request_repaint();
@@ -492,8 +492,7 @@ impl App {
                 }
                 Section::Iptv => self.iptv_settings(ui),
                 Section::Appearance => {
-                    self.themes(ui);
-                    self.ambient_settings(ui);
+                    self.appearance(ui);
                 }
                 Section::About => {
                     ui.horizontal(|ui| {
@@ -535,7 +534,9 @@ fn pair(ui: &mut Ui, value: &mut bool, labels: [&str; 2], width: f32, first: boo
     let (bar, _) =
         ui.allocate_exact_size(vec2(w * 2., ui.spacing().interact_size.y), Sense::hover());
     let id = ui.id().with(labels);
-    let t = ui.ctx().animate_bool_with_time(id, *value != first, 0.32);
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(id, *value != first, style::motion(ui, 0.32));
     let p = ui.painter();
     p.rect_filled(bar, 10, Color32::from_white_alpha(10));
     let accent = ui.visuals().hyperlink_color;
@@ -614,7 +615,7 @@ fn matches_query(id: Section, query: &str) -> bool {
         Section::Sports=>"sports leagues competitions countries order football",
         Section::Playback=>"playback shortcuts keyboard keys hardware decoding live buffer volume skip controls player fullscreen",
         Section::Iptv=>"iptv guide epg xmltv xtream codes playlist m3u channels account refresh password stream format",
-        Section::Appearance=>"appearance colour color theme ambient motion lighting saturation brightness oled background",
+        Section::Appearance=>"appearance colour color theme ambient motion lighting saturation brightness oled background accent scale density transparency rotation animation",
         Section::About=>"about version updates releases licenses developer",
     };
     query

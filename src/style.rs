@@ -1,5 +1,8 @@
 use super::*;
 
+const PAPER: [u32; 5] = [0x1b1e24, 0x222418, 0x211811, 0x222534, 0x101012];
+const BASE: [u32; 5] = [0x101216, 0x11130c, 0x100c09, 0x10121e, 0x000000];
+const ACCENT: [u32; 5] = [0x98caff, 0xc5d38d, 0xe8ba90, 0xb9c5ff, 0xff876a];
 pub const PALETTES: [(&str, [u32; 4]); 5] = [
     ("Dark", [0x101216, 0x1b1e24, 0x324765, 0x98caff]),
     ("Olive", [0x41431B, 0xAEB784, 0xE3DBBB, 0xF8F3E1]),
@@ -62,17 +65,18 @@ impl App {
     pub fn paper(&self) -> Color32 {
         self.theme_colors
             .map(|p| p[0])
-            .unwrap_or_else(|| rgb([0x1b1e24, 0x222418, 0x211811, 0x222534, 0x101012][self.theme]))
+            .unwrap_or_else(|| rgb(PAPER[self.theme]))
     }
     pub fn accent(&self) -> Color32 {
         self.theme_colors
             .map(|p| p[1])
-            .unwrap_or_else(|| rgb([0x98caff, 0xc5d38d, 0xe8ba90, 0xb9c5ff, 0xff876a][self.theme]))
+            .unwrap_or_else(|| self.ambient.accent(rgb(ACCENT[self.theme])))
     }
     pub fn base(&self) -> Color32 {
-        rgb([0x101216, 0x11130c, 0x100c09, 0x10121e, 0x000000][self.theme])
+        rgb(BASE[self.theme])
     }
     pub fn configure(&mut self, ctx: &Context) {
+        ctx.data_mut(|d| d.insert_temp(Id::new("motion-factor"), self.ambient.duration(1.)));
         let cinema = !self.playing.is_empty() && !self.live.in_pip();
         let id = if cinema { 5 } else { self.theme };
         let old = self.theme_colors.take();
@@ -124,53 +128,94 @@ impl App {
     }
     pub fn themes(&mut self, ui: &mut Ui) {
         ui.strong("Colour theme");
-        ui.add_space(3.);
-        let gap = ui.spacing().item_spacing.x;
-        let available = ui.available_width();
-        let cols = ((available + gap) / (123. + gap)).floor().clamp(1., 5.);
-        let width = ((available - (cols - 1.) * gap) / cols).floor();
-        ui.horizontal_wrapped(|ui| {
-            for (i, (name, palette)) in PALETTES.iter().enumerate() {
-                let (r, response) = ui.allocate_exact_size(vec2(width, 83.), Sense::click());
-                let p = ui.painter();
-                p.rect_filled(r, 16, self.paper());
-                for (n, col) in palette.iter().enumerate() {
-                    let w = (r.width() - 20.) / 4.;
+        let gap = 8.;
+        let width = ui.available_width();
+        let cols = if width >= 500. { 5 } else { 3 };
+        let w = ((width + gap) / cols as f32 - gap).floor();
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(gap);
+            ui.horizontal_wrapped(|ui| {
+                for (i, (name, _)) in PALETTES.iter().enumerate() {
+                    let (r, hit) = ui.allocate_exact_size(vec2(w, 89.), Sense::click());
+                    let p = ui.painter();
+                    let a = rgb(ACCENT[i]);
+                    let card = rgb(PAPER[i]);
+                    p.rect_filled(r, 11, rgb(BASE[i]));
+                    let point = |x, y| r.min + vec2(x, y);
                     p.rect_filled(
-                        Rect::from_min_size(
-                            r.min + vec2(10. + n as f32 * w, 10.),
-                            vec2(w - 2., 32.),
-                        ),
-                        6,
-                        rgb(*col),
+                        Rect::from_min_size(point(9., 10.), vec2(w - 18., 28.)),
+                        5,
+                        card,
                     );
-                }
-                p.text(
-                    r.left_bottom() + vec2(11., -20.),
-                    Align2::LEFT_CENTER,
-                    *name,
-                    FontId::proportional(15.),
-                    self.ink(),
-                );
-                if self.theme == i || response.hovered() {
-                    p.rect_stroke(
-                        r,
-                        16,
-                        Stroke::new(if self.theme == i { 2_f32 } else { 1_f32 }, self.ink()),
-                        StrokeKind::Inside,
+                    p.rect_filled(
+                        Rect::from_min_size(point(15., 17.), vec2(w * 0.32, 3.)),
+                        2,
+                        self.ink(),
                     );
+                    p.rect_filled(
+                        Rect::from_min_size(point(15., 25.), vec2(w * 0.22, 6.)),
+                        3,
+                        a,
+                    );
+                    p.circle_filled(point(w - 24., 24.), 8., mix(card, a, 0.48));
+                    for n in 0..3 {
+                        let cw = (w - 24.) / 3.;
+                        p.rect_filled(
+                            Rect::from_min_size(
+                                point(9. + n as f32 * (cw + 3.), 42.),
+                                vec2(cw, 13.),
+                            ),
+                            3,
+                            mix(card, a, 0.10),
+                        );
+                    }
+                    p.text(
+                        point(9., 71.),
+                        Align2::LEFT_CENTER,
+                        *name,
+                        FontId::proportional(13.),
+                        self.ink(),
+                    );
+                    choice_mark(ui, &hit, r, self.theme == i, a);
+                    if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        self.theme = i;
+                        self.save_config();
+                    }
                 }
-                if self.theme == i {
-                    p.circle_filled(r.right_bottom() - vec2(17., 20.), 4., self.ink());
-                }
-                if response.clicked() {
-                    self.theme = i;
-                    self.save_config();
-                    ui.ctx().request_repaint();
-                }
-            }
+            });
         });
-        ui.add_space(12.);
+    }
+}
+pub fn motion(ui: &Ui, time: f32) -> f32 {
+    time * ui.data(|d| d.get_temp::<f32>(Id::new("motion-factor")).unwrap_or(1.))
+}
+pub fn choice_mark(ui: &Ui, hit: &Response, r: Rect, active: bool, accent: Color32) {
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(hit.id.with("selected"), active, motion(ui, 0.19));
+    let p = ui.painter();
+    let idle = Color32::from_gray(if hit.hovered() || hit.has_focus() {
+        157
+    } else {
+        61
+    });
+    p.rect_stroke(
+        r,
+        11,
+        Stroke::new(1_f32 + t, mix(idle, accent, t)),
+        StrokeKind::Inside,
+    );
+    if t > 0.01 {
+        let c = r.right_bottom() - vec2(16., 17.);
+        p.circle_filled(c, 7. * t, accent);
+        p.add(Shape::line(
+            vec![
+                c + vec2(-3., 0.) * t,
+                c + vec2(-1., 2.) * t,
+                c + vec2(3., -2.) * t,
+            ],
+            Stroke::new(1.6 * t, Color32::BLACK),
+        ));
     }
 }
 pub fn resize(ctx: &Context) {
@@ -267,7 +312,9 @@ pub fn switch(ui: &mut Ui, value: &mut bool, label: &str, wide: bool) -> Respons
     }
     hit.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *value, label));
     let hit = hit.on_hover_cursor(CursorIcon::PointingHand);
-    let t = ui.ctx().animate_bool_with_time(hit.id, *value, 0.30);
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(hit.id, *value, motion(ui, 0.30));
     if ui.is_rect_visible(r) {
         let p = ui.painter();
         let accent = ui.visuals().hyperlink_color;

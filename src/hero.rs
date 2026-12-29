@@ -417,7 +417,7 @@ impl App {
                 } else if !paused
                     && self.hero.paused.is_none()
                     && !ui.input(|i| i.pointer.any_down())
-                    && time - self.hero.since >= 6.
+                    && time - self.hero.since >= self.ambient.interval()
                 {
                     step = 1;
                 }
@@ -562,8 +562,9 @@ impl App {
             let segments = count.min(7);
             let length = (deck.main * 0.32).clamp(86., 245.);
             let slot = length / segments as f32;
-            let elapsed =
-                ((self.hero.paused.unwrap_or(time) - self.hero.since) / 6.).clamp(0., 1.) as f32;
+            let elapsed = ((self.hero.paused.unwrap_or(time) - self.hero.since)
+                / self.ambient.interval())
+            .clamp(0., 1.) as f32;
             for i in 0..segments {
                 let bar = Rect::from_min_size(
                     at + vec2(-length / 2. + slot * i as f32 + 2., -1.5),
@@ -572,11 +573,13 @@ impl App {
                 p.rect_filled(bar, 2, Color32::from_gray(95).gamma_multiply(visibility));
                 if i == index % segments {
                     let mut fill = bar;
-                    fill.set_width((elapsed * bar.width()).max(3.));
+                    if self.ambient.interval().is_finite() {
+                        fill.set_width((elapsed * bar.width()).max(3.));
+                    }
                     p.rect_filled(fill, 2, self.accent().gamma_multiply(visibility));
                 }
             }
-            if !paused {
+            if !paused && self.ambient.interval().is_finite() {
                 ui.ctx().request_repaint_after(Duration::from_millis(32));
             }
         }

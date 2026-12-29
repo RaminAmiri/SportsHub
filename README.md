@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.58.0
+
+Live appearance preview, animated presets, custom accents and match display preferences.
+
 ## Version 0.57.0
 
 Search settings, adjust desktop and match preferences, and see cache usage and refresh progress in General.

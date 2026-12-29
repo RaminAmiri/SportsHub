@@ -18,6 +18,12 @@ const SPEEDS: [(&str, f32); 4] = [
 ];
 #[derive(Clone, PartialEq)]
 pub(super) struct Ambient {
+    scale: usize,
+    density: usize,
+    rotation: usize,
+    transparency: u8,
+    tint: Option<[u8; 3]>,
+    motion: usize,
     enabled: bool,
     adaptive: bool,
     choice: usize,
@@ -38,6 +44,12 @@ impl Ambient {
             v[key].as_u64().unwrap_or(default).min(max as u64) as usize
         };
         Self {
+            scale: index("scale", 1, 3),
+            density: index("density", 1, 2),
+            rotation: index("rotation", 2, 4),
+            transparency: index("transparency", 50, 100) as u8,
+            motion: index("motion", 1, 2),
+            tint: serde_json::from_value(v["accent"].clone()).ok(),
             adaptive: v["adaptive"].as_bool().unwrap_or(false),
             enabled: v["enabled"].as_bool().unwrap_or(!oled),
             // Legacy profiles stored Custom as index 5.
@@ -54,7 +66,32 @@ impl Ambient {
         }
     }
     pub(super) fn saved(&self) -> Value {
-        json!({"palette_version":2,"grain":self.grain,"saturation":self.saturation,"adaptive":self.adaptive,"enabled":self.enabled,"blend":self.choice,"speed":self.speed,"level":self.level,"custom":self.custom})
+        json!({"scale":self.scale,"density":self.density,"rotation":self.rotation,"transparency":self.transparency,"motion":self.motion,"accent":self.tint,"palette_version":2,"grain":self.grain,"saturation":self.saturation,"adaptive":self.adaptive,"enabled":self.enabled,"blend":self.choice,"speed":self.speed,"level":self.level,"custom":self.custom})
+    }
+    pub(super) fn scale(&self) -> f32 {
+        [0.9, 1., 1.1, 1.25][self.scale]
+    }
+    pub(super) fn width(&self) -> f32 {
+        [240., 278., 316.][self.density]
+    }
+    pub(super) fn interval(&self) -> f64 {
+        [f64::INFINITY, 5., 6., 8., 12.][self.rotation]
+    }
+    pub(super) fn opacity(&self, n: u8) -> u8 {
+        (n as i16 + 2 * (50 - self.transparency as i16)).clamp(24, 245) as u8
+    }
+    pub(super) fn accent(&self, default: Color32) -> Color32 {
+        self.tint.map_or(default, |[r, g, b]| {
+            let c = Color32::from_rgb(r, g, b);
+            if 0.21 * r as f32 + 0.72 * g as f32 + 0.07 * (b as f32) < 128. {
+                style::mix(c, Color32::WHITE, 0.52)
+            } else {
+                c
+            }
+        })
+    }
+    pub(super) fn duration(&self, t: f32) -> f32 {
+        t * [0.01, 1., 1.35][self.motion]
     }
     fn palette(&self) -> [[u8; 3]; 3] {
         if self.choice == BLENDS.len() {
@@ -233,7 +270,163 @@ fn field(rect: Rect, palette: [[u8; 3]; 3], base: Color32, t: f32, strength: f32
     Shape::mesh(mesh)
 }
 impl App {
-    pub(super) fn ambient_settings(&mut self, ui: &mut Ui) {
+    pub(super) fn appearance(&mut self, ui: &mut Ui) {
+        let width = ui.available_width();
+        if width >= 858. {
+            let left = (width * 0.59).min(720.);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(vec2(left, 0.), Layout::top_down(Align::Min), |ui| {
+                    ui.set_width(left);
+                    self.themes(ui);
+                    self.ambient_settings(ui);
+                });
+                ui.add_space(10.);
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width());
+                    self.appearance_preview(ui);
+                    self.display_options(ui);
+                });
+            });
+        } else {
+            self.themes(ui);
+            self.appearance_preview(ui);
+            self.ambient_settings(ui);
+            self.display_options(ui);
+        }
+    }
+    fn appearance_preview(&self, ui: &mut Ui) {
+        ui.strong("Live preview");
+        let w = ui.available_width();
+        let (r, _) = ui.allocate_exact_size(vec2(w, (w * 0.58).clamp(186., 268.)), Sense::hover());
+        let p = ui.painter_at(r);
+        p.rect_filled(r, 14, self.paper());
+        let screen = r.shrink(6.);
+        let a = &self.ambient;
+        if let Some(bg) = ui.data(|d| d.get_temp::<Backdrop>(Id::new("field"))) {
+            let (palette, base, time, strength) = bg.2;
+            p.add(field(screen, palette, base, time, strength, 20));
+        } else {
+            p.rect_filled(screen, 7, self.base());
+        }
+        let col = self.accent();
+        let center = r.center().x;
+        let text = |x, y, label: &str, size, color| {
+            p.text(
+                pos2(x, y),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(size),
+                color,
+            )
+        };
+        let top = r.top();
+        text(center, top + 20., "Matches", 12., self.ink());
+        p.hline(
+            center - 22. ..=center + 22.,
+            top + 29.,
+            Stroke::new(1.5_f32, col),
+        );
+        let hero = Rect::from_min_max(screen.min + vec2(9., 29.), screen.max - vec2(9., 57.));
+        p.rect_filled(hero, 10, Color32::from_black_alpha(96));
+        let y = hero.center().y;
+        for (side, name) in [(-1., "BOS"), (1., "NYK")] {
+            let x = center + side * hero.width() * 0.32;
+            p.circle_filled(
+                pos2(x, y),
+                20.,
+                if side < 0. {
+                    style::rgb(0x147856)
+                } else {
+                    style::rgb(0x225cb0)
+                },
+            );
+            text(x, y, name, 12., Color32::WHITE);
+        }
+        text(
+            center,
+            y - 14.,
+            if self.hide { "LIVE" } else { "86 – 79" },
+            20.,
+            self.ink(),
+        );
+        p.rect_filled(
+            Rect::from_center_size(pos2(center, y + 14.), vec2(82., 23.)),
+            12,
+            col,
+        );
+        text(center, y + 14., "Watch live", 12., Color32::BLACK);
+        let cw = (hero.width() - 10.) / 3. * a.width() / 278.;
+        let cards = p.with_clip_rect(p.clip_rect().intersect(Rect::from_min_max(
+            hero.left_bottom(),
+            screen.max - vec2(9., 0.),
+        )));
+        for (i, label) in [
+            "MIA   ·   ORL",
+            "LAL   ·   PHX",
+            "DET   ·   CLE",
+            "ATL   ·   IND",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let card = Rect::from_min_size(
+                hero.left_bottom() + vec2(i as f32 * (cw + 5.), 7.),
+                vec2(cw, 40.),
+            );
+            cards.rect_filled(card, 8, Color32::from_black_alpha(a.opacity(105)));
+            cards.rect_stroke(
+                card,
+                8,
+                Stroke::new(1_f32, Color32::from_gray(82)),
+                StrokeKind::Inside,
+            );
+            cards.text(
+                card.center(),
+                Align2::CENTER_CENTER,
+                *label,
+                FontId::proportional((cw / 8.).min(12.)),
+                self.ink(),
+            );
+        }
+    }
+    fn display_options(&mut self, ui: &mut Ui) {
+        let accent = self.accent();
+        let a = &mut self.ambient;
+        let old = a.clone();
+        ui.add_space(6.);
+        ui.strong("Interface");
+        segments(ui, "Scale", &mut a.scale, &["90%", "100%", "110%", "125%"]);
+        segments(
+            ui,
+            "Match card size",
+            &mut a.density,
+            &["Compact", "Standard", "Spacious"],
+        );
+        segments(
+            ui,
+            "Banner rotation",
+            &mut a.rotation,
+            &["Manual", "5s", "6s", "8s", "12s"],
+        );
+        segments(
+            ui,
+            "Interface motion",
+            &mut a.motion,
+            &["Reduced", "Normal", "Smooth"],
+        );
+        range(ui, "Transparency", &mut a.transparency, 100);
+        ui.horizontal(|ui| {
+            let mut custom = a.tint.is_some();
+            if style::switch(ui, &mut custom, "Custom accent", false).changed() {
+                a.tint = custom.then_some([accent.r(), accent.g(), accent.b()]);
+            }
+            if let Some(color) = &mut a.tint {
+                ui.color_edit_button_srgb(color);
+            }
+        });
+        self.commit_appearance(ui, old);
+    }
+    fn ambient_settings(&mut self, ui: &mut Ui) {
         let old = self.ambient.clone();
         let ink = self.ink();
         let accent = self.accent();
@@ -248,8 +441,10 @@ impl App {
             });
         });
         if a.enabled {
-            style::switch(ui, &mut a.adaptive, "Adaptive ambient", false);
-            ui.weak("Use the featured teams’ colours on Matches. Choose a fallback below.");
+            style::switch(ui, &mut a.adaptive, "Use team colours", true);
+            if a.adaptive {
+                ui.weak("The preview shows your fallback when team colours are unavailable.");
+            }
 
             let gap = ui.spacing().item_spacing.x;
             let available = ui.available_width();
@@ -271,7 +466,14 @@ impl App {
                     p.rect_filled(r, 13, paper);
                     let swatch =
                         Rect::from_min_max(r.min + vec2(7., 7.), r.right_top() + vec2(-7., 48.));
-                    p.add(field(swatch, palette, base, 0., 0.78, 10));
+                    let time = if response.hovered() && a.speed > 0 {
+                        self.phase
+                    } else {
+                        0.
+                    };
+                    if ui.is_rect_visible(r) {
+                        p.add(field(swatch, palette, base, time, 0.78, 10));
+                    }
                     p.text(
                         r.left_bottom() + vec2(10., -18.),
                         Align2::LEFT_CENTER,
@@ -279,17 +481,7 @@ impl App {
                         FontId::proportional(14.),
                         ink,
                     );
-                    if a.choice == i || response.hovered() {
-                        p.rect_stroke(
-                            r,
-                            13,
-                            Stroke::new(1.5_f32, if a.choice == i { accent } else { ink }),
-                            StrokeKind::Inside,
-                        );
-                    }
-                    if a.choice == i {
-                        p.circle_filled(r.right_bottom() - vec2(15., 18.), 3.5, accent);
-                    }
+                    style::choice_mark(ui, &response, r, a.choice == i, accent);
                     if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                         a.choice = i;
                     }
@@ -306,29 +498,28 @@ impl App {
                 });
             }
             ui.add_space(4.);
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Motion");
-                for (index, (name, _)) in SPEEDS.iter().enumerate() {
-                    ui.selectable_value(&mut a.speed, index, *name);
-                }
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Brightness");
-                ui.add(Slider::new(&mut a.level, 0..=100).suffix("%"));
-            });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Saturation");
-                ui.add(Slider::new(&mut a.saturation, 0..=150).suffix("%"));
-            });
-            style::switch(ui, &mut a.grain, "Fine grain", false);
-            ui.horizontal_wrapped(|ui| {
-                if ui.small_button("Reset lighting").clicked() {
-                    *a = Ambient::load(&Value::Null, false);
-                }
-            });
+            segments(ui, "Background motion", &mut a.speed, &SPEEDS.map(|s| s.0));
+            range(ui, "Brightness", &mut a.level, 100);
+            range(ui, "Saturation", &mut a.saturation, 150);
+            style::switch(ui, &mut a.grain, "Fine grain", true);
+            if ui.button("Reset lighting").clicked() {
+                *a = Ambient {
+                    scale: a.scale,
+                    density: a.density,
+                    rotation: a.rotation,
+                    motion: a.motion,
+                    tint: a.tint,
+                    transparency: a.transparency,
+                    ..Ambient::load(&Value::Null, false)
+                };
+            }
         }
+        self.commit_appearance(ui, old);
+    }
+    fn commit_appearance(&mut self, ui: &Ui, old: Ambient) {
+        let a = &self.ambient;
         // Preview slider and picker changes continuously, commit once on release.
-        let pending = ui.id().with("ambient-edited");
+        let pending = Id::new("ambient-edited");
         if *a != old {
             ui.data_mut(|d| d.insert_temp(pending, true));
             ui.ctx().request_repaint();
@@ -341,6 +532,66 @@ impl App {
             self.save_config();
         }
     }
+}
+fn segments(ui: &mut Ui, name: &str, value: &mut usize, labels: &[&str]) {
+    ui.label(name);
+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.), Sense::hover());
+    let w = bar.width() / labels.len() as f32;
+    let id = ui.id().with(name);
+    let at = ui
+        .ctx()
+        .animate_value_with_time(id, *value as f32, style::motion(ui, 0.22));
+    let p = ui.painter();
+    p.rect_filled(bar, 10, ui.visuals().panel_fill);
+    p.rect_filled(
+        Rect::from_min_size(bar.min + vec2(at * w, 0.), vec2(w, 34.)).shrink(3.),
+        8,
+        style::mix(ui.visuals().panel_fill, ui.visuals().hyperlink_color, 0.26),
+    );
+    for (i, name) in labels.iter().enumerate() {
+        let r = Rect::from_min_size(bar.min + vec2(i as f32 * w, 0.), vec2(w, 34.));
+        let hit = ui
+            .interact(r, id.with(i), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        hit.widget_info(|| {
+            WidgetInfo::selected(WidgetType::RadioButton, ui.is_enabled(), *value == i, *name)
+        });
+        if hit.clicked() {
+            *value = i;
+        }
+        if hit.has_focus() {
+            p.rect_stroke(
+                r,
+                8,
+                Stroke::new(1_f32, ui.visuals().hyperlink_color),
+                StrokeKind::Inside,
+            );
+        }
+        p.text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            *name,
+            FontId::proportional(13.),
+            if i == *value || hit.hovered() {
+                Color32::WHITE
+            } else {
+                Color32::from_gray(187)
+            },
+        );
+    }
+}
+fn range(ui: &mut Ui, name: &str, n: &mut u8, max: u8) {
+    ui.horizontal(|ui| {
+        ui.add_sized([96., 32.], Label::new(name).halign(Align::Min));
+        ui.spacing_mut().slider_width = (ui.available_width() - 64.).max(65.);
+        ui.spacing_mut().interact_size.y = 19.;
+        ui.add(
+            Slider::new(n, 0..=max)
+                .show_value(false)
+                .trailing_fill(true),
+        );
+        ui.label(format!("{}%", n));
+    });
 }
 #[cfg(test)]
 mod tests {
@@ -368,6 +619,19 @@ mod tests {
         }
     }
     #[test]
+    fn display_defaults() {
+        let a = Ambient::load(&Value::Null, false);
+        assert_eq!(
+            (a.width(), a.scale(), a.interval(), a.opacity(84)),
+            (278., 1., 6., 84)
+        );
+        let b = Ambient::load(
+            &json!({"rotation":999,"density":22,"scale":55,"motion":92}),
+            false,
+        );
+        assert_eq!((b.width(), b.scale(), b.interval()), (316., 1.25, 12.));
+    }
+    #[test]
     fn ambient_preferences() {
         let mut a = Ambient::load(&Value::Null, false);
         assert!(a.enabled);
@@ -379,6 +643,13 @@ mod tests {
         a.custom[0] = [255, 133, 2];
         a.speed = 0;
         a.level = 64;
+        a.scale = 3;
+        a.density = 2;
+        a.rotation = 0;
+        a.tint = Some([15, 20, 136]);
+        a.transparency = 22;
+        a.motion = 2;
+        assert!(a.interval().is_infinite());
         assert!(a == Ambient::load(&a.saved(), true));
         let invalid = Ambient::load(
             &json!({"level":300,"blend":200,"speed":200,"custom":[[9]]}),

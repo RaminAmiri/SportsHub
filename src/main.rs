@@ -1110,7 +1110,11 @@ impl App {
         } else {
             105
         };
-        p.rect_filled(r, 16, Color32::from_rgba_unmultiplied(9, 12, 20, opacity));
+        p.rect_filled(
+            r,
+            16,
+            Color32::from_rgba_unmultiplied(9, 12, 20, self.ambient.opacity(opacity)),
+        );
         let pixels = physical_size(poster::CREST, ui.ctx().pixels_per_point());
         if live && !g.id.starts_with("guide/") {
             for (i, t) in [&g.a, &g.b].into_iter().enumerate() {
@@ -1371,7 +1375,7 @@ impl App {
             return;
         }
         ui.add_space(3.);
-        let w = (ui.available_width() - 10.).clamp(210., 278.);
+        let w = (ui.available_width() - 10.).clamp(210., self.ambient.width());
         let overflow = row.len() as f32 * (w + 12.) > ui.available_width();
         let visible = ui.rect_contains_pointer(Rect::from_min_size(
             ui.cursor().min,
@@ -1968,7 +1972,9 @@ impl eframe::App for App {
         {
             self.window_size = Some([logical.x.round(), logical.y.round()]);
         }
-        let zoom = (logical.x / 400.).min(logical.y / 420.).clamp(0.73, 1.);
+        let zoom = (logical.x / 400.)
+            .min(logical.y / 420.)
+            .clamp(0.73, self.ambient.scale());
         if (ctx.zoom_factor() - zoom).abs() > 0.015 {
             ctx.set_zoom_factor(zoom);
         }
