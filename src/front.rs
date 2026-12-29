@@ -198,6 +198,12 @@ impl App {
                         },
                     );
                     if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() && !active {
+                        if self.section == Section::Iptv
+                            && !self.saving_source
+                            && self.source.configured()
+                        {
+                            self.reset_editor();
+                        }
                         self.page = page;
                         if page == Page::Watch && self.selection.dirty {
                             self.selection.dirty = false;

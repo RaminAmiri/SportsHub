@@ -216,9 +216,11 @@ struct App {
     draft: Source,
     guide_rows: [Vec<String>; 2],
     editing: bool,
+    guide_edit: Option<usize>,
     saving_source: bool,
     disconnecting: bool,
     guide_results: Vec<(bool, String)>,
+    synced_at: Option<Instant>,
     listings: usize,
     feedback: String,
     reveal: bool,
@@ -360,9 +362,11 @@ impl App {
                 .map(|v| v.lines().map(str::to_owned).collect()),
             source,
             editing: false,
+            guide_edit: None,
             saving_source: false,
             disconnecting: false,
             guide_results: Vec::new(),
+            synced_at: None,
             listings: 0,
             feedback: String::new(),
             reveal: false,
@@ -532,6 +536,26 @@ impl App {
             thread::spawn(move || {
                 let _ = tx.send(Msg::Upgrade(storage::check_release()));
             });
+        }
+        #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--demo-status")
+            && app.section == Section::Iptv
+            && !app.source.configured()
+        {
+            app.source = Source {
+                xtream: true,
+                server: "https://example.invalid".into(),
+                ..Default::default()
+            };
+            app.reset_editor();
+            app.channels = channels::demo();
+            app.account = "Active  ·  Expires 19 Jan 2027  ·  Connections 0 / 1".into();
+            app.guide_results = vec![(true, "21:22".into())];
+            app.guide_status = "Last sync 21:22".into();
+            app.listings = 6;
+            app.next_sync = Instant::now() + Duration::from_secs(3600);
+            app.diagnostics = true;
+            return app;
         }
         app.request_scores(false);
         app.sources();
@@ -805,9 +829,13 @@ impl App {
                 }
                 Msg::Channels(source, mut c, mut s, index, results) => {
                     if !c.is_empty() {
+                        if !s.contains("unavailable") {
+                            self.synced_at = Some(Instant::now());
+                        }
                         self.guide_results = results;
                         if self.saving_source {
                             self.editing = false;
+                            self.guide_edit = None;
                             self.reveal = false;
                         }
                     }

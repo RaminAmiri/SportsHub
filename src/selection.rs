@@ -170,18 +170,15 @@ impl Selection {
         &self,
         games: &'a [Game],
     ) -> impl Iterator<Item = (usize, Vec<&'a Game>)> {
+        let mut positions = vec![0; LEAGUES.len()];
+        for (n, &id) in self.priority_list.iter().enumerate() {
+            positions[id] = n;
+        }
         let mut rows = std::collections::BTreeMap::new();
         for g in games {
-            rows.entry((
-                self.priority(g.l),
-                self.priority_list
-                    .iter()
-                    .position(|&id| id == g.l)
-                    .unwrap_or(g.l),
-                g.l,
-            ))
-            .or_insert_with(Vec::new)
-            .push(g);
+            rows.entry((self.priority(g.l), positions[g.l], g.l))
+                .or_insert_with(Vec::new)
+                .push(g);
         }
         rows.into_iter().map(|((_, _, league), row)| (league, row))
     }
@@ -415,20 +412,37 @@ impl Selection {
                     );
                 }
             }
-            let left = r.left_center() + vec2(30., 0.);
+            let roomy = r.width() >= 210.;
+            if roomy {
+                sport_icon(
+                    p,
+                    r.left_center() + vec2(36., 0.),
+                    key,
+                    if self.active == key {
+                        accent
+                    } else {
+                        Color32::from_gray(185)
+                    },
+                );
+            }
+            let left = r.left_center() + vec2(if roomy { 55. } else { 27. }, 0.);
             p.text(
                 left - vec2(0., 10.),
                 Align2::LEFT_CENTER,
                 sport,
-                FontId::new(16., FontFamily::Name("Display".into())),
+                FontId::new(14., FontFamily::Name("Medium".into())),
                 Color32::WHITE,
             );
             p.text(
                 left + vec2(0., 11.),
                 Align2::LEFT_CENTER,
-                subtitle,
-                FontId::proportional(13.),
-                Color32::from_gray(172),
+                if r.width() < 230. {
+                    format!("{count} / {total} selected")
+                } else {
+                    subtitle
+                },
+                FontId::proportional(12.),
+                Color32::from_gray(184),
             );
             let at = r.right_center() - vec2(20., 0.);
             if self.columns {
@@ -546,10 +560,10 @@ impl Selection {
                 "{} selected",
                 ids.iter().filter(|id| self.enabled.contains(id)).count()
             ));
-            if ui.link("Select shown").clicked() {
+            if ui.link("Select all").clicked() {
                 self.enabled.extend(ids.iter().copied());
             }
-            if ui.link("Clear shown").clicked() {
+            if ui.link("Clear").clicked() {
                 for id in ids {
                     self.enabled.remove(id);
                 }
@@ -879,6 +893,126 @@ impl Selection {
         }
     }
 }
+
+fn sport_icon(p: &Painter, c: Pos2, key: &str, color: Color32) {
+    let stroke = Stroke::new(1.4_f32, color);
+    let line = |x, y, u, v| {
+        p.line_segment([c + vec2(x, y), c + vec2(u, v)], stroke);
+    };
+    let arc = |points: &[(f32, f32)]| {
+        p.add(Shape::line(
+            points.iter().map(|&(x, y)| c + vec2(x, y)).collect(),
+            stroke,
+        ));
+    };
+    match key {
+        "trophy" => {
+            arc(&[
+                (-5., -7.),
+                (5., -7.),
+                (4., -1.),
+                (2., 2.),
+                (0., 3.),
+                (-2., 2.),
+                (-4., -1.),
+                (-5., -7.),
+            ]);
+            for d in [-1., 1.] {
+                arc(&[(5. * d, -5.), (8. * d, -5.), (7. * d, -2.), (4. * d, 0.)]);
+            }
+            line(0., 3., 0., 7.);
+            line(-4., 7., 4., 7.);
+        }
+        "hockey" => {
+            arc(&[
+                (-3., -8.),
+                (2., 5.),
+                (8., 5.),
+                (8., 8.),
+                (1., 8.),
+                (-6., -8.),
+            ]);
+            line(-8., 6., -4., 6.);
+        }
+        "football" => {
+            arc(&[
+                (-8., 7.),
+                (-8., 1.),
+                (-5., -4.),
+                (1., -7.),
+                (8., -7.),
+                (8., -1.),
+                (5., 4.),
+                (-1., 7.),
+                (-8., 7.),
+            ]);
+            line(-4., 4., 4., -4.);
+            for d in [-2., 0., 2.] {
+                line(d - 1., -d - 1., d + 1., -d + 1.);
+            }
+        }
+        "mma" => {
+            arc(&[
+                (-6., 3.),
+                (-8., -2.),
+                (-8., -5.),
+                (-5., -8.),
+                (2., -8.),
+                (5., -5.),
+                (5., -2.),
+                (7., -3.),
+                (8., 0.),
+                (4., 4.),
+                (4., 8.),
+                (-6., 8.),
+                (-6., 3.),
+                (4., 4.),
+            ]);
+        }
+        _ => {
+            p.circle_stroke(c, 8., stroke);
+            match key {
+                "basketball" => {
+                    line(-8., 0., 8., 0.);
+                    line(0., -8., 0., 8.);
+                    for d in [-1., 1.] {
+                        arc(&[(5. * d, -6.), (3. * d, -3.), (3. * d, 3.), (5. * d, 6.)]);
+                    }
+                }
+                "soccer" => {
+                    let mut pts = Vec::new();
+                    for n in 0..=5 {
+                        let v = Vec2::angled(n as f32 * std::f32::consts::TAU / 5. - 1.57);
+                        pts.push(c + v * 3.6);
+                        p.line_segment([c + v * 3.6, c + v * 8.], stroke);
+                    }
+                    p.add(Shape::line(pts, stroke));
+                }
+                "cricket" => {
+                    line(-6., 4., 4., -6.);
+                    line(-4., 6., 6., -4.);
+                }
+                "volleyball" => {
+                    for d in 0..3 {
+                        let v = Vec2::angled(d as f32 * std::f32::consts::TAU / 3.);
+                        p.add(Shape::line(
+                            vec![c, c + v * 4., c + v * 7. + v.rot90() * 3.],
+                            stroke,
+                        ));
+                    }
+                }
+                _ => {
+                    for d in [-1., 1.] {
+                        arc(&[(6. * d, -5.), (3. * d, -2.), (3. * d, 2.), (6. * d, 5.)]);
+                        if key == "baseball" {
+                            line(1. * d, 0., 5. * d, 0.);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 fn chevron(ui: &Ui, center: Pos2, open: bool, color: Color32, key: &str) {
     let t = ui
         .ctx()
@@ -934,15 +1068,20 @@ impl App {
                     })
                     .unwrap_or_default();
             }
-            if url.starts_with("https://") && !url.contains("default-team-logo") {
+            let has_logo = url.starts_with("https://") && !url.contains("default-team-logo");
+            if has_logo {
                 let mut tile = ui.new_child(UiBuilder::new().max_rect(rect));
                 tile.set_clip_rect(clip);
                 self.artwork(&tile, &url, rect);
-            } else {
-                ui.painter().with_clip_rect(clip).circle_stroke(
+            }
+            let size = physical_size(rect.height(), ui.ctx().pixels_per_point());
+            if id.is_some() && (!has_logo || !matches!(self.logos.get(&(url, size)), Some(Some(_))))
+            {
+                sport_icon(
+                    &ui.painter().with_clip_rect(clip),
                     rect.center(),
-                    6.,
-                    Stroke::new(1_f32, accent.gamma_multiply(0.5)),
+                    "trophy",
+                    accent.gamma_multiply(0.7),
                 );
             }
         }
@@ -1062,7 +1201,7 @@ mod tests {
         let ctx = Context::default();
         let mut fonts = FontDefinitions::default();
         fonts.families.insert(
-            FontFamily::Name("Display".into()),
+            FontFamily::Name("Medium".into()),
             fonts.families[&FontFamily::Proportional].clone(),
         );
         ctx.set_fonts(fonts);

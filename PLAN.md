@@ -5,7 +5,7 @@
 - [x] 0.52.0 — IPTV and guide
 - [x] 0.53.0 — Sports navigation
 - [x] 0.54.0 — League ordering and search
-- [ ] 0.55.0 — Responsive polish
+- [x] 0.55.0 — Responsive polish
 
 ## Previous releases
 

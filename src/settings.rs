@@ -85,8 +85,13 @@ fn preference(ui: &mut Ui, name: &str, value: &mut u64, items: &[(u64, &str)]) {
 impl App {
     pub(super) fn settings(&mut self, ui: &mut Ui) {
         style::form_spacing(ui);
+        ui.spacing_mut().interact_size.y = 36.;
+        ui.spacing_mut().button_padding = vec2(12., 8.);
+        ui.visuals_mut().widgets.inactive.corner_radius = CornerRadius::same(9);
+        ui.visuals_mut().widgets.hovered.corner_radius = CornerRadius::same(9);
+        ui.visuals_mut().widgets.active.corner_radius = CornerRadius::same(9);
         let before = self.section;
-        let wide = ui.available_width() >= 730. && ui.available_height() > 360.;
+        let wide = ui.available_width() >= 850. && ui.available_height() > 360.;
         let title = |s| SECTIONS.iter().find(|r| r.0 == s).unwrap().1;
         if wide {
             let r = ui.available_rect_before_wrap();
@@ -180,7 +185,12 @@ impl App {
                 ),
             );
             ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
-                ui.heading(title(self.section));
+                ui.horizontal_wrapped(|ui| {
+                    ui.heading(title(self.section));
+                    if self.section == Section::Sports {
+                        ui.weak(format!("{} selected", self.selection.enabled.len()));
+                    }
+                });
                 ui.add_space(15.);
                 self.settings_body(ui);
             });
@@ -578,14 +588,28 @@ impl App {
                         ("Connected", Color32::from_rgb(112, 224, 175))
                     };
                     ui.colored_label(color, format!("●  {label}"));
-                    if self.loading {
-                        ui.spinner();
-                    } else if ui.button("↻  Refresh").clicked() {
-                        self.sources();
+                    let mut refresh = |ui: &mut Ui| {
+                        if self.loading {
+                            ui.spinner();
+                        } else if self
+                            .synced_at
+                            .is_some_and(|t| t.elapsed() < Duration::from_millis(1600))
+                        {
+                            ui.colored_label(accent, "✓  Updated");
+                            ui.ctx().request_repaint_after(Duration::from_millis(150));
+                        } else if ui.button("↻  Refresh").clicked() {
+                            self.sources();
+                        }
+                    };
+                    if ui.available_width() >= 118. {
+                        ui.with_layout(Layout::right_to_left(Align::Center), refresh);
+                    } else {
+                        refresh(ui);
                     }
                 });
                 ui.add_space(6.);
-                ui.columns(2, |cols| {
+                let wide = ui.available_width() > 610. && self.account.contains("Connections ");
+                ui.columns(if wide { 4 } else { 2 }, |cols| {
                     for (ui, (label, n)) in cols.iter_mut().zip([
                         ("Live channels", self.channels.len()),
                         ("Current listings", self.listings),
@@ -593,8 +617,42 @@ impl App {
                         ui.label(RichText::new(n.to_string()).size(25.).strong());
                         ui.weak(label);
                     }
+                    if wide {
+                        let parts: Vec<_> = self.account.split("  ·  ").collect();
+                        cols[2].label(
+                            RichText::new(parts.last().unwrap().trim_start_matches("Connections "))
+                                .size(24.)
+                                .strong(),
+                        );
+                        cols[2].weak("Connections");
+                        let expiry = parts
+                            .get(1)
+                            .copied()
+                            .unwrap_or("")
+                            .trim_start_matches("Expires ");
+                        let days = NaiveDate::parse_from_str(expiry, "%d %b %Y")
+                            .ok()
+                            .map(|d| (d - today()).num_days());
+                        cols[3].label(RichText::new(expiry).size(21.).strong().color(
+                            if days.is_some_and(|d| d <= 7) {
+                                Color32::from_rgb(255, 188, 98)
+                            } else {
+                                self.ink()
+                            },
+                        ));
+                        cols[3].weak(match days {
+                            Some(d) if d < 0 => "Expired".into(),
+                            Some(0) => "Expires today".into(),
+                            Some(1) => "Expires tomorrow".into(),
+                            Some(d) => format!("{d} days left"),
+                            None => "Expiry".into(),
+                        });
+                    }
                 });
-                if !self.account.is_empty() {
+                if wide {
+                    ui.weak(self.account.split("  ·  ").next().unwrap_or_default());
+                }
+                if !wide && !self.account.is_empty() {
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
                         for part in self.account.split("  ·  ") {
@@ -658,7 +716,9 @@ impl App {
                             .clicked()
                         {
                             self.editing = true;
-                            self.guide_rows[self.source.xtream as usize].push(String::new());
+                            let list = &mut self.guide_rows[self.source.xtream as usize];
+                            self.guide_edit = Some(list.len());
+                            list.push(String::new());
                         }
                     });
                     let n = self.guide_rows[self.source.xtream as usize].len();
@@ -687,6 +747,7 @@ impl App {
                             }
                             if n > 0 && ui.add_enabled(!self.loading, Button::new("Edit")).clicked()
                             {
+                                self.guide_edit = Some(i);
                                 self.editing = true;
                             }
                         });
@@ -697,75 +758,79 @@ impl App {
         if !connected || self.editing {
             ui.add_enabled_ui(!self.loading, |ui| {
                 let draft = &mut self.draft;
-                ui.horizontal_wrapped(|ui| {
-                    pair(
-                        ui,
-                        &mut draft.xtream,
-                        ["M3U playlist", "Xtream Codes"],
-                        132.,
-                        true,
-                    );
-                });
-                if draft.xtream {
-                    input(
-                        ui,
-                        "Server URL",
-                        &mut draft.server,
-                        "https://provider.example:8443",
-                        false,
-                    );
-                    if ui.available_width() < 460. {
-                        input(ui, "Username", &mut draft.username, "Username", false);
+                if self.guide_edit.is_none() {
+                    ui.horizontal_wrapped(|ui| {
+                        pair(
+                            ui,
+                            &mut draft.xtream,
+                            ["M3U playlist", "Xtream Codes"],
+                            132.,
+                            true,
+                        );
+                    });
+                    if draft.xtream {
                         input(
                             ui,
-                            "Password",
-                            &mut draft.password,
-                            "Password",
-                            !self.reveal,
+                            "Server URL",
+                            &mut draft.server,
+                            "https://provider.example:8443",
+                            false,
                         );
-                    } else {
-                        ui.columns(2, |col| {
+                        if ui.available_width() < 460. {
+                            input(ui, "Username", &mut draft.username, "Username", false);
                             input(
-                                &mut col[0],
-                                "Username",
-                                &mut draft.username,
-                                "Username",
-                                false,
-                            );
-                            input(
-                                &mut col[1],
+                                ui,
                                 "Password",
                                 &mut draft.password,
                                 "Password",
                                 !self.reveal,
                             );
+                        } else {
+                            ui.columns(2, |col| {
+                                input(
+                                    &mut col[0],
+                                    "Username",
+                                    &mut draft.username,
+                                    "Username",
+                                    false,
+                                );
+                                input(
+                                    &mut col[1],
+                                    "Password",
+                                    &mut draft.password,
+                                    "Password",
+                                    !self.reveal,
+                                );
+                            });
+                        }
+                        field_row(ui, "Stream format", |ui| {
+                            pair(
+                                ui,
+                                &mut draft.hls,
+                                ["MPEG-TS", "HLS"],
+                                (FIELD_WIDTH - ui.spacing().item_spacing.x) / 2.,
+                                false,
+                            );
                         });
-                    }
-                    field_row(ui, "Stream format", |ui| {
-                        pair(
+                    } else {
+                        input(
                             ui,
-                            &mut draft.hls,
-                            ["MPEG-TS", "HLS"],
-                            (FIELD_WIDTH - ui.spacing().item_spacing.x) / 2.,
-                            false,
+                            "Playlist URL or file",
+                            &mut draft.m3u,
+                            "https://… or local .m3u file",
+                            !self.reveal,
                         );
-                    });
-                } else {
-                    input(
+                    }
+                    style::switch(
                         ui,
-                        "Playlist URL or file",
-                        &mut draft.m3u,
-                        "https://… or local .m3u file",
-                        !self.reveal,
+                        &mut self.reveal,
+                        "Show password and private URLs",
+                        false,
                     );
+                    divider(ui);
+                } else {
+                    style::switch(ui, &mut self.reveal, "Show guide URLs", false);
                 }
-                style::switch(
-                    ui,
-                    &mut self.reveal,
-                    "Show password and private URLs",
-                    false,
-                );
-                divider(ui);
                 let auto = draft.xtream;
                 let rows = &mut self.guide_rows[usize::from(auto)];
                 field_row(ui, "Program guides", |ui| {
@@ -791,6 +856,14 @@ impl App {
                 let mut remove = None;
                 for (i, row) in rows.iter_mut().enumerate() {
                     ui.push_id(("guide", auto, i), |ui| {
+                        if self.guide_edit == Some(i)
+                            && ui
+                                .data_mut(|d| d.get_temp::<bool>(ui.id().with("focused")))
+                                .is_none()
+                        {
+                            ui.scroll_to_cursor(Some(Align::Center));
+                            ui.data_mut(|d| d.insert_temp(ui.id().with("focused"), true));
+                        }
                         ui.horizontal(|ui| {
                             ui.add_sized(
                                 [26., ui.spacing().interact_size.y],
@@ -873,6 +946,17 @@ impl App {
                         .collect::<Vec<_>>()
                         .join("\n")
                 });
+                let unique = |v: String| {
+                    let mut seen = HashSet::new();
+                    v.lines()
+                        .filter(|l| seen.insert(*l))
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                let playlist = unique(playlist);
+                let xtream = unique(xtream);
+                self.guide_rows =
+                    [&playlist, &xtream].map(|v| v.lines().map(str::to_owned).collect());
                 self.draft.guide = playlist;
                 self.draft.custom = xtream;
                 self.saving_source = true;
@@ -892,6 +976,7 @@ impl App {
                             return;
                         }
                         let _ = std::fs::remove_file(dir().join("guide.bin"));
+                        self.synced_at = None;
                         self.stop_video();
                         self.source = Source::default();
                         self.reset_editor();
@@ -922,6 +1007,7 @@ impl App {
         }
     }
     pub(super) fn reset_editor(&mut self) {
+        self.guide_edit = None;
         self.editing = false;
         self.disconnecting = false;
         self.reveal = false;

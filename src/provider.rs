@@ -367,7 +367,9 @@ mod tests {
             guide: format!("{first}\n{second}\n{first}"),
             ..Default::default()
         };
-        let (c, msg) = s.load().unwrap();
+        let (c, msg, rows) = s.sync().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|(ok, time)| *ok && time.len() == 5));
         assert_eq!(c[0].now, "Game A");
         assert_eq!(c[0].programs.len(), 1);
         assert_eq!(c[1].now, "Game B");

@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.55.0
+
+Polish settings layouts, isolate guide editing and add sport icons.
+
 ## Version 0.54.0
 
 Reorder competition rows, show flags and logos and match multiword searches.
