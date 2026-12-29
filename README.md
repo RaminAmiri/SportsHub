@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.52.0
+
+Subscription summary, private account editor and individual guide status.
+
 ## Version 0.51.1
 
 Restore the 0.48 channel selection order and remove stream preferences.

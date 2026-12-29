@@ -156,7 +156,13 @@ enum Msg {
 
     Profile(String, Value, Vec<Game>),
     Account(Source, String),
-    Channels(Source, Vec<Channel>, String, Vec<Station>),
+    Channels(
+        Source,
+        Vec<Channel>,
+        String,
+        Vec<Station>,
+        Vec<(bool, String)>,
+    ),
     Logo((String, u32), Option<(ColorImage, bool)>),
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -209,6 +215,11 @@ struct App {
     source: Source,
     draft: Source,
     guide_rows: [Vec<String>; 2],
+    editing: bool,
+    saving_source: bool,
+    disconnecting: bool,
+    guide_results: Vec<(bool, String)>,
+    listings: usize,
     feedback: String,
     reveal: bool,
     browser: channels::Browser,
@@ -348,6 +359,11 @@ impl App {
             guide_rows: [&source.guide, &source.custom]
                 .map(|v| v.lines().map(str::to_owned).collect()),
             source,
+            editing: false,
+            saving_source: false,
+            disconnecting: false,
+            guide_results: Vec::new(),
+            listings: 0,
             feedback: String::new(),
             reveal: false,
             browser: Default::default(),
@@ -718,7 +734,7 @@ impl App {
         self.feedback = "Connecting to your provider…".into();
         let tx = self.tx.clone();
         thread::spawn(move || {
-            let (c, s) = source.load().unwrap_or_else(|e| (vec![], e.into()));
+            let (c, s, results) = source.sync().unwrap_or_else(|e| (vec![], e.into(), vec![]));
             let ok = !c.is_empty();
             if ok && !s.contains("Guide unavailable") {
                 if let Some(b) = storage::snapshot(&source, &c) {
@@ -726,7 +742,7 @@ impl App {
                 }
             }
             let index = Station::index(&c);
-            let _ = tx.send(Msg::Channels(source.clone(), c, s, index));
+            let _ = tx.send(Msg::Channels(source.clone(), c, s, index, results));
             if ok {
                 let label = source.account();
                 let _ = tx.send(Msg::Account(source, label));
@@ -779,6 +795,7 @@ impl App {
                     if src == self.source && self.channels.is_empty() {
                         self.fights = fights(&channels);
                         self.stations = index;
+                        self.listings = channels.iter().filter(|ch| !ch.now.is_empty()).count();
                         self.channels = channels;
                         self.browser.invalidate();
                         self.refresh_source_search();
@@ -786,7 +803,15 @@ impl App {
                         self.guide_status = "Saved guide · refreshing".into();
                     }
                 }
-                Msg::Channels(source, mut c, mut s, index) => {
+                Msg::Channels(source, mut c, mut s, index, results) => {
+                    if !c.is_empty() {
+                        self.guide_results = results;
+                        if self.saving_source {
+                            self.editing = false;
+                            self.reveal = false;
+                        }
+                    }
+                    self.saving_source = false;
                     let retry = c.is_empty() || s.contains("Guide unavailable");
                     if retry && source == self.source && !self.channels.is_empty() {
                         restore_listings(&self.channels, &mut c);
@@ -838,6 +863,7 @@ impl App {
                         }
                         self.fights = fights(&c);
                         self.stations = index;
+                        self.listings = c.iter().filter(|ch| !ch.now.is_empty()).count();
                         self.channels = c;
                         self.browser.invalidate();
                         self.refresh_source_search();
@@ -878,6 +904,7 @@ impl App {
         }
         if self.guide_tick.elapsed().as_secs() >= 15 {
             advance(&mut self.channels, Local::now().timestamp());
+            self.listings = self.channels.iter().filter(|c| !c.now.is_empty()).count();
             self.browser.guide_changed();
             self.guide_tick = Instant::now();
         }

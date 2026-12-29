@@ -146,7 +146,11 @@ impl Source {
         };
         account_label(&info["user_info"])
     }
+    #[cfg(test)]
     pub fn load(&self) -> Result<(Vec<Channel>, String)> {
+        self.sync().map(|(c, s, _)| (c, s))
+    }
+    pub fn sync(&self) -> Result<(Vec<Channel>, String, Vec<(bool, String)>)> {
         let (mut c, xml) = if self.xtream {
             self.xtream_channels()?
         } else {
@@ -163,8 +167,14 @@ impl Source {
         let mut msg = format!("Connected  ·  {} live channels", c.len());
         let mut seen = std::collections::HashSet::new();
         let mut loaded = 0;
+        let mut results = Vec::new();
         for link in xml.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            if seen.insert(link) && fetch(link, 160_000_000).is_some_and(|b| guide(&b, &mut c)) {
+            if !seen.insert(link) {
+                continue;
+            }
+            let ok = fetch(link, 160_000_000).is_some_and(|b| guide(&b, &mut c));
+            results.push((ok, chrono::Local::now().format("%H:%M").to_string()));
+            if ok {
                 loaded += 1;
             }
         }
@@ -182,7 +192,7 @@ impl Source {
                 }
             }
         }
-        Ok((c, msg))
+        Ok((c, msg, results))
     }
     pub fn identity(&self) -> Value {
         json!([
