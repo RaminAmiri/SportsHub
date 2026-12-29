@@ -183,6 +183,7 @@ struct App {
     selection: selection::Selection,
     hardware: bool,
     playback: settings::Playback,
+    mark: usize,
     theme: usize,
     ambient: ambient::Ambient,
     phase: f32,
@@ -335,6 +336,7 @@ impl App {
             ambient: ambient::Ambient::load(&p["ambient"], p["theme"] == 4),
             phase: 0.,
             featured_colors: None,
+            mark: style::mark_index(&p),
             theme: p["theme"].as_u64().unwrap_or(0).min(4) as usize,
             active_theme: None,
             theme_colors: None,
@@ -581,7 +583,7 @@ impl App {
         app
     }
     fn save_config(&mut self) {
-        let mut v = json!({"stream":self.stream.saved(),"league_order":self.selection.league_order(),"region":self.selection.place().0,"country":self.selection.place().1,"keys":self.shortcuts_map,"tray":self.tray_enabled,"auto_check":self.auto_check,"wheel":self.playback.wheel,"double_full":self.playback.double_full,"remember_volume":self.playback.remember,"volume":self.playback.volume,"hud_ms":self.playback.hud_ms,"skip_secs":self.playback.skip_secs,"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"ambient":self.ambient.saved(),"hide":self.hide,"teams":self.fav,"pins":self.pins});
+        let mut v = json!({"app_logo":self.mark_name(),"stream":self.stream.saved(),"league_order":self.selection.league_order(),"region":self.selection.place().0,"country":self.selection.place().1,"keys":self.shortcuts_map,"tray":self.tray_enabled,"auto_check":self.auto_check,"wheel":self.playback.wheel,"double_full":self.playback.double_full,"remember_volume":self.playback.remember,"volume":self.playback.volume,"hud_ms":self.playback.hud_ms,"skip_secs":self.playback.skip_secs,"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"ambient":self.ambient.saved(),"hide":self.hide,"teams":self.fav,"pins":self.pins});
         if !dir().join("sources.bin").exists() && self.source.configured() {
             let old = read_json(dir().join("preferences.json"));
             if old["playlist"].is_string() {
@@ -1866,6 +1868,16 @@ fn update_window(ctx: &Context, frame: &eframe::Frame, app: &mut App) {
         return;
     };
     let hwnd = win.hwnd.get();
+    if app.tray_active
+        && ctx.data_mut(|d| {
+            let id = Id::new("tray-mark");
+            let changed = d.get_temp::<usize>(id) != Some(app.mark);
+            d.insert_temp(id, app.mark);
+            changed
+        })
+    {
+        app.tray_active = tray::update(hwnd, false);
+    }
     if app.tray_active != app.tray_enabled {
         app.tray_active = tray::update(hwnd, app.tray_enabled);
         if !app.tray_active {
@@ -2087,6 +2099,7 @@ impl eframe::App for App {
                 style::logo(
                     ui,
                     Rect::from_center_size(c - vec2(0., 33.), Vec2::splat(66.)),
+                    self.mark,
                 );
                 let t = self.start.elapsed().as_secs_f32() * 5.;
                 for i in 0..28 {
@@ -2299,7 +2312,9 @@ fn main() -> eframe::Result {
                         restored_size(read_json(dir().join("window.json")))
                     },
                 )
-                .with_icon(style::shared_icon())
+                .with_icon(style::shared_icon(style::mark_index(
+                    &storage::preferences(&dir()),
+                )))
                 .with_resizable(true)
                 .with_min_inner_size([320., 260.])
                 .with_decorations(false),

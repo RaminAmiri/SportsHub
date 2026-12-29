@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1254" height="1254" viewBox="0 0 1254 1254">
+  <defs>
+    <linearGradient id="linear-gradient-1" x1="655" y1="402" x2="827" y2="902" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#123687"/>
+      <stop offset="0.333" stop-color="#176bea"/>
+      <stop offset="0.667" stop-color="#1458d2"/>
+      <stop offset="1" stop-color="#1b8af6"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-2" x1="949" y1="679" x2="1086" y2="865" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0f3b9d"/>
+      <stop offset="0.5" stop-color="#175eea"/>
+      <stop offset="1" stop-color="#0635b2"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-3" x1="147" y1="904" x2="632" y2="790" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#77eaff"/>
+      <stop offset="0.333" stop-color="#22baff"/>
+      <stop offset="0.667" stop-color="#1676e8"/>
+      <stop offset="1" stop-color="#083993"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-4" x1="210.129" y1="527" x2="599.742" y2="710.742" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#114baf"/>
+      <stop offset="0.333" stop-color="#249df1"/>
+      <stop offset="0.667" stop-color="#73dfff"/>
+      <stop offset="1" stop-color="#99f6ff"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-5" x1="152.158" y1="500" x2="815.388" y2="329.529" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#b2f9ff"/>
+      <stop offset="0.333" stop-color="#46d7ff"/>
+      <stop offset="0.667" stop-color="#2086f9"/>
+      <stop offset="1" stop-color="#2154e8"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-6" x1="665" y1="768" x2="1111" y2="350" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#85f4ff"/>
+      <stop offset="0.5" stop-color="#3ec3ff"/>
+      <stop offset="1" stop-color="#247eff"/>
+    </linearGradient>
+  </defs>
+  <title>SportsHub — Electric Blue</title>
+  <g id="SH-ribbon">
+    <path id="H-left-reverse" d="M655 393 L727 371 C775 355 814 356 814 384 L814 930 L655 991 Z" fill="url(#linear-gradient-1)"/>
+    <path id="H-right-reverse" d="M949 685 L1109 632 L1109 802 C1109 830 1093 846 1063 858 L949 897 Z" fill="url(#linear-gradient-2)"/>
+    <path id="S-bottom" d="M147 1001 L147 833 C147 827 150.667 822.667 158 820 L505 713 C559 732 605 756 624 780 C650 817 607 844 567 861 Z" fill="url(#linear-gradient-3)"/>
+    <path id="S-middle" d="M158 588 C158 560 202.109 539 263.26 520 L326.416 495 L531.923 559 C603.099 581 640.19 618 640.19 667 L640.19 778 C640.19 796 635.178 809 625.153 822 C652.22 774 579.039 741 495.834 717 L227.171 634 C188.074 622 158 605 158 588 Z" fill="url(#linear-gradient-4)"/>
+    <path id="S-top" d="M152.158 478 C152.158 415 206.897 372 275.569 350 L587.083 255 C646.798 237 678.646 241 717.461 268 C767.223 301 814 339 814 383 C811.014 355 774.19 358 727.413 371 L265.617 523 C203.911 543 156.139 563 161.116 598 C154.149 585 152.158 573 152.158 558 Z" fill="url(#linear-gradient-5)"/>
+    <path id="H-front" d="M655 683 C655 640 687 605 753 585 L949 523 L949 353 L1109 300 L1109 636 L741 751 C690 768 657 803 655 839 Z" fill="url(#linear-gradient-6)"/>
+  </g>
+</svg>

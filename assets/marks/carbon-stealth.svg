@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1254" height="1254" viewBox="0 0 1254 1254">
+  <defs>
+    <linearGradient id="linear-gradient-1" x1="655" y1="402" x2="827" y2="902" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#151b24"/>
+      <stop offset="0.333" stop-color="#303c49"/>
+      <stop offset="0.667" stop-color="#1b232f"/>
+      <stop offset="1" stop-color="#3a4857"/>
+    </linearGradient>
+    <clipPath id="clip-path-1">
+      <path d="M0 0 L24 0 L24 24 L0 24 Z"/>
+    </clipPath>
+    <pattern id="pattern-1" patternUnits="userSpaceOnUse" width="24" height="24" patternTransform="matrix(0.848 -0.53 0.53 0.848 0 0)">
+      <g clip-path="url(#clip-path-1)">
+        <rect x="0" y="0" width="12" height="24" fill="#ffffff" opacity="0.08"/>
+        <rect x="12" y="0" width="12" height="24" fill="#000000" opacity="0.16"/>
+        <rect x="0" y="0" width="12" height="12" fill="#ffffff" opacity="0.1"/>
+        <rect x="12" y="12" width="12" height="12" fill="#ffffff" opacity="0.13"/>
+        <path d="M0 3 L12 3 M0 8 L12 8 M12 15 L24 15 M12 20 L24 20" fill="#000000" stroke="#ffffff" stroke-width="1.1" opacity="0.12"/>
+      </g>
+    </pattern>
+    <linearGradient id="linear-gradient-2" x1="949" y1="679" x2="1086" y2="865" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1e2635"/>
+      <stop offset="0.5" stop-color="#495766"/>
+      <stop offset="1" stop-color="#1d2835"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-3" x1="147" y1="904" x2="632" y2="790" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#677b90"/>
+      <stop offset="0.333" stop-color="#405166"/>
+      <stop offset="0.667" stop-color="#293745"/>
+      <stop offset="1" stop-color="#202936"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-4" x1="210.124" y1="527" x2="599.714" y2="710.714" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#242d3b"/>
+      <stop offset="0.333" stop-color="#3f5065"/>
+      <stop offset="0.667" stop-color="#67768a"/>
+      <stop offset="1" stop-color="#8393a7"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-5" x1="152.22" y1="500" x2="815.396" y2="329.559" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#a3b4c5"/>
+      <stop offset="0.333" stop-color="#65778b"/>
+      <stop offset="0.667" stop-color="#47596c"/>
+      <stop offset="1" stop-color="#293a4b"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-6" x1="665" y1="768" x2="1111" y2="350" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#90a5b9"/>
+      <stop offset="0.5" stop-color="#66798d"/>
+      <stop offset="1" stop-color="#3f536b"/>
+    </linearGradient>
+  </defs>
+  <title>SportsHub — Carbon Stealth</title>
+  <g id="SH-ribbon">
+    <path id="H-left-reverse" d="M655 393 L727 371 C775 355 814 356 814 384 L814 930 L655 991 Z" fill="url(#linear-gradient-1)"/>
+    <path id="H-left-reverse-texture" d="M655 393 L727 371 C775 355 814 356 814 384 L814 930 L655 991 Z" fill="url(#pattern-1)"/>
+    <path id="H-right-reverse" d="M949 685 L1109 632 L1109 802 C1109 830 1093 846 1063 858 L949 897 Z" fill="url(#linear-gradient-2)"/>
+    <path id="H-right-reverse-texture" d="M949 685 L1109 632 L1109 802 C1109 830 1093 846 1063 858 L949 897 Z" fill="url(#pattern-1)"/>
+    <path id="S-bottom" d="M147 1001 L147 833 C147 827 150.667 822.667 158 820 L505 713 C559 732 605 756 624 780 C650 817 607 844 567 861 Z" fill="url(#linear-gradient-3)"/>
+    <path id="S-bottom-texture" d="M147 1001 L147 833 C147 827 150.667 822.667 158 820 L505 713 C559 732 605 756 624 780 C650 817 607 844 567 861 Z" fill="url(#pattern-1)"/>
+    <path id="S-middle" d="M158 588 C158 560 202.105 539 263.25 520 L326.4 495 L531.889 559 C603.058 581 640.146 618 640.146 667 L640.146 778 C640.146 796 635.134 809 625.11 822 C652.174 774 579.001 741 495.803 717 L227.164 634 C188.071 622 158 605 158 588 Z" fill="url(#linear-gradient-4)"/>
+    <path id="S-middle-texture" d="M158 588 C158 560 202.105 539 263.25 520 L326.4 495 L531.889 559 C603.058 581 640.146 618 640.146 667 L640.146 778 C640.146 796 635.134 809 625.11 822 C652.174 774 579.001 741 495.803 717 L227.164 634 C188.071 622 158 605 158 588 Z" fill="url(#pattern-1)"/>
+    <path id="S-top" d="M152.22 478 C152.22 415 206.954 372 275.62 350 L587.104 255 C646.814 237 678.659 241 717.47 268 C767.228 301 814 339 814 383 C811.015 355 774.194 358 727.421 371 L265.668 523 C203.969 543 156.201 563 161.177 598 C154.211 585 152.22 573 152.22 558 Z" fill="url(#linear-gradient-5)"/>
+    <path id="S-top-texture" d="M152.22 478 C152.22 415 206.954 372 275.62 350 L587.104 255 C646.814 237 678.659 241 717.47 268 C767.228 301 814 339 814 383 C811.015 355 774.194 358 727.421 371 L265.668 523 C203.969 543 156.201 563 161.177 598 C154.211 585 152.22 573 152.22 558 Z" fill="url(#pattern-1)"/>
+    <path id="H-front" d="M655 683 C655 640 687 605 753 585 L949 523 L949 353 L1109 300 L1109 636 L741 751 C690 768 657 803 655 839 Z" fill="url(#linear-gradient-6)"/>
+    <path id="H-front-texture" d="M655 683 C655 640 687 605 753 585 L949 523 L949 353 L1109 300 L1109 636 L741 751 C690 768 657 803 655 839 Z" fill="url(#pattern-1)"/>
+  </g>
+</svg>

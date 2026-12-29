@@ -278,6 +278,7 @@ impl App {
                 ui.allocate_ui_with_layout(vec2(left, 0.), Layout::top_down(Align::Min), |ui| {
                     ui.set_width(left);
                     self.themes(ui);
+                    self.logo_picker(ui);
                     self.ambient_settings(ui);
                 });
                 ui.add_space(10.);
@@ -289,6 +290,7 @@ impl App {
             });
         } else {
             self.themes(ui);
+            self.logo_picker(ui);
             self.appearance_preview(ui);
             self.ambient_settings(ui);
             self.display_options(ui);

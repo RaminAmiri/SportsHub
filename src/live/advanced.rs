@@ -176,7 +176,7 @@ impl App {
             ctx.show_viewport_immediate(
                 ViewportId::from_hash_of("sports-pip"),
                 ViewportBuilder::default()
-                    .with_icon(style::shared_icon())
+                    .with_icon(style::shared_icon(self.mark))
                     .with_title("SportsHub · Picture in picture")
                     .with_decorations(false)
                     .with_resizable(true)

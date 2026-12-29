@@ -13,6 +13,8 @@
 - [x] 0.60.0 — About and updates
 - [x] 0.61.0 — Streaming reliability and performance
 
+- [x] 0.62.0 — Selectable SportsHub logos
+
 ## Previous releases
 
 - [x] 0.47.0 — Stream recovery and window controls

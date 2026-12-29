@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.62.0
+
+Choose one of ten offline logos under Settings → Appearance → App logo. Windows shortcuts use Electric Blue.
+
 ## Version 0.61.0
 
 Control automatic retries and backup sources, select preferred stream quality, audio, subtitles and framing, and see live technical statistics. Remembered variants last until exit.

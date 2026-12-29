@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1254" height="1254" viewBox="0 0 1254 1254">
+  <defs>
+    <linearGradient id="linear-gradient-1" x1="655" y1="402" x2="827" y2="902" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#35429a"/>
+      <stop offset="0.25" stop-color="#466fe4"/>
+      <stop offset="0.5" stop-color="#b84be2"/>
+      <stop offset="0.75" stop-color="#13b7b6"/>
+      <stop offset="1" stop-color="#5bc9e1"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-2" x1="949" y1="679" x2="1086" y2="865" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5730a1"/>
+      <stop offset="0.333" stop-color="#31bed2"/>
+      <stop offset="0.667" stop-color="#b250b6"/>
+      <stop offset="1" stop-color="#6147bd"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-3" x1="147" y1="904" x2="632" y2="790" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9bf8da"/>
+      <stop offset="0.25" stop-color="#70e0ff"/>
+      <stop offset="0.5" stop-color="#d7a5fa"/>
+      <stop offset="0.75" stop-color="#fa80c7"/>
+      <stop offset="1" stop-color="#526cda"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-4" x1="210.153" y1="527" x2="599.88" y2="710.881" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5d5ec5"/>
+      <stop offset="0.333" stop-color="#f19bdd"/>
+      <stop offset="0.667" stop-color="#9ee9ff"/>
+      <stop offset="1" stop-color="#a9ffcf"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-5" x1="152.02" y1="500" x2="815.371" y2="329.462" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fcacd9"/>
+      <stop offset="0.25" stop-color="#d6baff"/>
+      <stop offset="0.5" stop-color="#8defff"/>
+      <stop offset="0.75" stop-color="#9dffcb"/>
+      <stop offset="1" stop-color="#ffe4ab"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-6" x1="665" y1="768" x2="1111" y2="350" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#a5fff5"/>
+      <stop offset="0.25" stop-color="#87bcff"/>
+      <stop offset="0.5" stop-color="#e7b7ff"/>
+      <stop offset="0.75" stop-color="#ffc6df"/>
+      <stop offset="1" stop-color="#bdfad4"/>
+    </linearGradient>
+  </defs>
+  <title>SportsHub — Holo Prism</title>
+  <g id="SH-ribbon">
+    <path id="H-left-reverse" d="M655 393 L727 371 C775 355 814 356 814 384 L814 930 L655 991 Z" fill="url(#linear-gradient-1)"/>
+    <path id="H-right-reverse" d="M949 685 L1109 632 L1109 802 C1109 830 1093 846 1063 858 L949 897 Z" fill="url(#linear-gradient-2)"/>
+    <path id="S-bottom" d="M147 1001 L147 833 C147 827 150.667 822.667 158 820 L505 713 C559 732 605 756 624 780 C650 817 607 844 567 861 Z" fill="url(#linear-gradient-3)"/>
+    <path id="S-middle" d="M158 588 C158 560 202.129 539 263.309 520 L326.494 495 L532.096 559 C603.305 581 640.413 618 640.413 667 L640.413 778 C640.413 796 635.399 809 625.369 822 C652.449 774 579.234 741 495.99 717 L227.203 634 C188.088 622 158 605 158 588 Z" fill="url(#linear-gradient-4)"/>
+    <path id="S-top" d="M152.02 478 C152.02 415 206.771 372 275.457 350 L587.036 255 C646.763 237 678.618 241 717.441 268 C767.213 301 814 339 814 383 C811.014 355 774.182 358 727.395 371 L265.503 523 C203.784 543 156.002 563 160.98 598 C154.011 585 152.02 573 152.02 558 Z" fill="url(#linear-gradient-5)"/>
+    <path id="H-front" d="M655 683 C655 640 687 605 753 585 L949 523 L949 353 L1109 300 L1109 636 L741 751 C690 768 657 803 655 839 Z" fill="url(#linear-gradient-6)"/>
+  </g>
+</svg>

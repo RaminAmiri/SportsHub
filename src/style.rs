@@ -13,13 +13,151 @@ pub const PALETTES: [(&str, [u32; 4]); 5] = [
 pub fn rgb(n: u32) -> Color32 {
     Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
 }
-pub fn logo(ui: &Ui, r: Rect) {
-    let id = Id::new("app-mark");
+const MARKS: [(&str, &str, &[u8]); 10] = [
+    (
+        "electric-blue",
+        "Electric Blue",
+        include_bytes!("../assets/marks/electric-blue.png"),
+    ),
+    (
+        "emerald-rush",
+        "Emerald Rush",
+        include_bytes!("../assets/marks/emerald-rush.png"),
+    ),
+    (
+        "solar-flare",
+        "Solar Flare",
+        include_bytes!("../assets/marks/solar-flare.png"),
+    ),
+    (
+        "candy-pop",
+        "Candy Pop",
+        include_bytes!("../assets/marks/candy-pop.png"),
+    ),
+    (
+        "champagne-gold",
+        "Champagne Gold",
+        include_bytes!("../assets/marks/champagne-gold.png"),
+    ),
+    (
+        "liquid-chrome",
+        "Liquid Chrome",
+        include_bytes!("../assets/marks/liquid-chrome.png"),
+    ),
+    (
+        "carbon-stealth",
+        "Carbon Stealth",
+        include_bytes!("../assets/marks/carbon-stealth.png"),
+    ),
+    (
+        "holo-prism",
+        "Holo Prism",
+        include_bytes!("../assets/marks/holo-prism.png"),
+    ),
+    (
+        "galaxy-nebula",
+        "Galaxy Nebula",
+        include_bytes!("../assets/marks/galaxy-nebula.png"),
+    ),
+    (
+        "turbo-racing",
+        "Turbo Racing",
+        include_bytes!("../assets/marks/turbo-racing.png"),
+    ),
+];
+pub fn mark_index(v: &Value) -> usize {
+    MARKS
+        .iter()
+        .position(|m| Some(m.0) == v["app_logo"].as_str())
+        .unwrap_or(0)
+}
+impl App {
+    pub fn mark_name(&self) -> &'static str {
+        MARKS[self.mark].0
+    }
+    pub fn logo_picker(&mut self, ui: &mut Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("App logo");
+            ui.colored_label(self.accent(), MARKS[self.mark].1);
+        });
+        let gap = 7.;
+        let width = ui.available_width();
+        let w = ((width - gap * 4.) / 5.).floor();
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(gap);
+            ui.horizontal_wrapped(|ui| {
+                for (i, (_, name, _)) in MARKS.iter().enumerate() {
+                    let (r, hit) = ui.allocate_exact_size(vec2(w, w.min(73.)), Sense::click());
+                    hit.widget_info(|| {
+                        WidgetInfo::selected(
+                            WidgetType::RadioButton,
+                            ui.is_enabled(),
+                            self.mark == i,
+                            *name,
+                        )
+                    });
+                    if ui.is_rect_visible(r) {
+                        let t = ui.ctx().animate_bool_with_time(
+                            hit.id.with("hover"),
+                            hit.hovered(),
+                            motion(ui, 0.16),
+                        );
+                        ui.painter().rect_filled(
+                            r,
+                            11,
+                            mix(rgb(0x101218), self.accent(), 0.07 * t),
+                        );
+                        logo(
+                            ui,
+                            Rect::from_center_size(
+                                r.center(),
+                                Vec2::splat(r.height() * (0.86 + 0.09 * t)),
+                            ),
+                            i,
+                        );
+                        if r.width() < 94. {
+                            let selected = self.mark == i;
+                            let stroke = if selected {
+                                Stroke::new(2_f32, self.accent())
+                            } else {
+                                Stroke::new(
+                                    1_f32,
+                                    Color32::from_gray(if hit.hovered() || hit.has_focus() {
+                                        157
+                                    } else {
+                                        61
+                                    }),
+                                )
+                            };
+                            ui.painter().rect_stroke(r, 11, stroke, StrokeKind::Inside);
+                        } else {
+                            choice_mark(ui, &hit, r, self.mark == i, self.accent());
+                        }
+                    }
+                    if hit
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(*name)
+                        .clicked()
+                        && self.mark != i
+                    {
+                        self.mark = i;
+                        self.save_config();
+                        ui.ctx()
+                            .send_viewport_cmd(ViewportCommand::Icon(Some(shared_icon(i))));
+                        ui.ctx().request_repaint();
+                    }
+                }
+            });
+        });
+    }
+}
+pub fn logo(ui: &Ui, r: Rect, index: usize) {
+    let id = Id::new(("app-mark", index));
     let texture = ui
         .ctx()
         .data(|d| d.get_temp::<TextureHandle>(id))
         .unwrap_or_else(|| {
-            let icon = shared_icon();
+            let icon = shared_icon(index);
             let t = ui.ctx().load_texture(
                 "SportsHub",
                 ColorImage::from_rgba_unmultiplied(
@@ -33,12 +171,15 @@ pub fn logo(ui: &Ui, r: Rect) {
         });
     Image::new((texture.id(), r.size())).paint_at(ui, r);
 }
-pub fn shared_icon() -> std::sync::Arc<IconData> {
-    static ICON: std::sync::OnceLock<std::sync::Arc<IconData>> = std::sync::OnceLock::new();
-    ICON.get_or_init(|| std::sync::Arc::new(icon())).clone()
+pub fn shared_icon(index: usize) -> std::sync::Arc<IconData> {
+    static ICONS: [std::sync::OnceLock<std::sync::Arc<IconData>>; MARKS.len()] =
+        [const { std::sync::OnceLock::new() }; MARKS.len()];
+    ICONS[index]
+        .get_or_init(|| std::sync::Arc::new(icon(index)))
+        .clone()
 }
-pub fn icon() -> IconData {
-    let im = image::load_from_memory(include_bytes!("../assets/SportsHub.png"))
+fn icon(index: usize) -> IconData {
+    let im = image::load_from_memory(MARKS[index].2)
         .unwrap()
         .into_rgba8();
     IconData {
@@ -266,8 +407,17 @@ mod tests {
     }
     #[test]
     fn icon_is_cached() {
-        let a = shared_icon();
-        let b = shared_icon();
+        assert_eq!(mark_index(&Value::Null), 0);
+        assert_eq!(mark_index(&json!({"app_logo":"unknown"})), 0);
+        for (i, entry) in MARKS.iter().enumerate() {
+            assert_eq!(mark_index(&json!({"app_logo":entry.0})), i);
+            let icon = shared_icon(i);
+            assert_eq!((icon.width, icon.height), (256, 256));
+            assert!(icon.rgba.chunks_exact(4).any(|p| p[3] > 100));
+            assert!(MARKS[..i].iter().all(|m| m.2 != entry.2));
+        }
+        let a = shared_icon(0);
+        let b = shared_icon(0);
         assert!(std::sync::Arc::ptr_eq(&a, &b));
         assert_eq!(a.width, 256);
         assert_eq!(a.rgba.len(), 256 * 256 * 4);

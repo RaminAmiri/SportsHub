@@ -144,7 +144,11 @@ impl App {
                 Color32::WHITE,
             );
         } else {
-            style::logo(ui, Rect::from_center_size(middle, Vec2::splat(68. * scale)));
+            style::logo(
+                ui,
+                Rect::from_center_size(middle, Vec2::splat(68. * scale)),
+                self.mark,
+            );
             caption(
                 p,
                 c + vec2(0., 80. * scale),

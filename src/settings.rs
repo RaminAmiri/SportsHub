@@ -19,6 +19,7 @@ const SECTIONS: [(Section, &str, u32); 6] = [
 ];
 
 const RELEASES:&[(&str,&str)]=&[
+    ("0.62.0","Choose your SportsHub logo from ten styles in Appearance."),
     ("0.61.0","Choose recovery, stream quality and language preferences. See playback statistics and adjust video framing."),
     ("0.60.0","View release notes, check for updates and copy diagnostic information without sharing account details."),
     ("0.59.0","Remap keyboard shortcuts and customize the live buffer."),
@@ -590,7 +591,7 @@ impl App {
                     accent.gamma_multiply(0.009),
                 );
             }
-            style::logo(ui, r.shrink(10.));
+            style::logo(ui, r.shrink(10.),self.mark);
             ui.label(RichText::new("SportsHub").size(26.).strong());
             ui.label(format!("Version {version}"));
             ui.hyperlink_to("© 2026 @Ramiirio", "https://x.com/Ramiirio");

@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1254" height="1254" viewBox="0 0 1254 1254">
+  <defs>
+    <linearGradient id="linear-gradient-1" x1="655" y1="402" x2="827" y2="902" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#25165e"/>
+      <stop offset="0.333" stop-color="#5924ac"/>
+      <stop offset="0.667" stop-color="#123d89"/>
+      <stop offset="1" stop-color="#9849cb"/>
+    </linearGradient>
+    <clipPath id="clip-path-1">
+      <path d="M0 0 L173 0 L173 143 L0 143 Z"/>
+    </clipPath>
+    <pattern id="pattern-1" patternUnits="userSpaceOnUse" width="173" height="143" patternTransform="matrix(1 0 0 1 0 0)">
+      <g clip-path="url(#clip-path-1)">
+        <g>
+          <circle cx="23" cy="16" r="2.4" fill="#ffffff" opacity="0.85"/>
+          <circle cx="68" cy="58" r="1.5" fill="#ffffff" opacity="0.75"/>
+          <circle cx="140" cy="111" r="2" fill="#ffffff" opacity="0.7"/>
+          <circle cx="118" cy="26" r="1.2" fill="#ffffff" opacity="0.8"/>
+          <circle cx="12" cy="105" r="1.4" fill="#ffffff" opacity="0.5"/>
+          <polygon points="99,79 101,87 109,89 101,91 99,99 97,91 89,89 97,87" fill="#ffffff" opacity="0.88"/>
+          <polygon points="155,50 156.6,55 161.6,56.6 156.6,58.2 155,63.2 153.4,58.2 148.4,56.6 153.4,55" fill="#ffffff" opacity="0.64"/>
+        </g>
+      </g>
+    </pattern>
+    <linearGradient id="linear-gradient-2" x1="949" y1="679" x2="1086" y2="865" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#331765"/>
+      <stop offset="0.5" stop-color="#6a39bd"/>
+      <stop offset="1" stop-color="#174995"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-3" x1="147" y1="904" x2="632" y2="790" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9895ff"/>
+      <stop offset="0.333" stop-color="#7041dd"/>
+      <stop offset="0.667" stop-color="#2e338e"/>
+      <stop offset="1" stop-color="#33136b"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-4" x1="210.136" y1="527" x2="599.786" y2="710.787" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#311b76"/>
+      <stop offset="0.333" stop-color="#7438db"/>
+      <stop offset="0.667" stop-color="#c270ed"/>
+      <stop offset="1" stop-color="#b4adff"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-5" x1="152.093" y1="500" x2="815.38" y2="329.497" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#83ddff"/>
+      <stop offset="0.25" stop-color="#6862ec"/>
+      <stop offset="0.5" stop-color="#b258de"/>
+      <stop offset="0.75" stop-color="#ef7bbf"/>
+      <stop offset="1" stop-color="#956bff"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-6" x1="665" y1="768" x2="1111" y2="350" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f49bd8"/>
+      <stop offset="0.333" stop-color="#9162f9"/>
+      <stop offset="0.667" stop-color="#4c7cdb"/>
+      <stop offset="1" stop-color="#7ee5f8"/>
+    </linearGradient>
+  </defs>
+  <title>SportsHub — Galaxy Nebula</title>
+  <g id="SH-ribbon">
+    <path id="H-left-reverse" d="M655 393 L727 371 C775 355 814 356 814 384 L814 930 L655 991 Z" fill="url(#linear-gradient-1)"/>
+    <path id="H-left-reverse-texture" d="M655 393 L727 371 C775 355 814 356 814 384 L814 930 L655 991 Z" fill="url(#pattern-1)"/>
+    <path id="H-right-reverse" d="M949 685 L1109 632 L1109 802 C1109 830 1093 846 1063 858 L949 897 Z" fill="url(#linear-gradient-2)"/>
+    <path id="H-right-reverse-texture" d="M949 685 L1109 632 L1109 802 C1109 830 1093 846 1063 858 L949 897 Z" fill="url(#pattern-1)"/>
+    <path id="S-bottom" d="M147 1001 L147 833 C147 827 150.667 822.667 158 820 L505 713 C559 732 605 756 624 780 C650 817 607 844 567 861 Z" fill="url(#linear-gradient-3)"/>
+    <path id="S-bottom-texture" d="M147 1001 L147 833 C147 827 150.667 822.667 158 820 L505 713 C559 732 605 756 624 780 C650 817 607 844 567 861 Z" fill="url(#pattern-1)"/>
+    <path id="S-middle" d="M158 588 C158 560 202.115 539 263.276 520 L326.441 495 L531.979 559 C603.165 581 640.262 618 640.262 667 L640.262 778 C640.262 796 635.249 809 625.223 822 C652.294 774 579.102 741 495.884 717 L227.181 634 C188.079 622 158 605 158 588 Z" fill="url(#linear-gradient-4)"/>
+    <path id="S-middle-texture" d="M158 588 C158 560 202.115 539 263.276 520 L326.441 495 L531.979 559 C603.165 581 640.262 618 640.262 667 L640.262 778 C640.262 796 635.249 809 625.223 822 C652.294 774 579.102 741 495.884 717 L227.181 634 C188.079 622 158 605 158 588 Z" fill="url(#pattern-1)"/>
+    <path id="S-top" d="M152.093 478 C152.093 415 206.837 372 275.516 350 L587.06 255 C646.781 237 678.632 241 717.451 268 C767.219 301 814 339 814 383 C811.014 355 774.186 358 727.405 371 L265.562 523 C203.851 543 156.074 563 161.051 598 C154.083 585 152.093 573 152.093 558 Z" fill="url(#linear-gradient-5)"/>
+    <path id="S-top-texture" d="M152.093 478 C152.093 415 206.837 372 275.516 350 L587.06 255 C646.781 237 678.632 241 717.451 268 C767.219 301 814 339 814 383 C811.014 355 774.186 358 727.405 371 L265.562 523 C203.851 543 156.074 563 161.051 598 C154.083 585 152.093 573 152.093 558 Z" fill="url(#pattern-1)"/>
+    <path id="H-front" d="M655 683 C655 640 687 605 753 585 L949 523 L949 353 L1109 300 L1109 636 L741 751 C690 768 657 803 655 839 Z" fill="url(#linear-gradient-6)"/>
+    <path id="H-front-texture" d="M655 683 C655 640 687 605 753 585 L949 523 L949 353 L1109 300 L1109 636 L741 751 C690 768 657 803 655 839 Z" fill="url(#pattern-1)"/>
+  </g>
+</svg>

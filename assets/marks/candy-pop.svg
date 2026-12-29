@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1254" height="1254" viewBox="0 0 1254 1254">
+  <defs>
+    <linearGradient id="linear-gradient-1" x1="655" y1="402" x2="827" y2="902" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9d125d"/>
+      <stop offset="0.333" stop-color="#df319f"/>
+      <stop offset="0.667" stop-color="#c51e88"/>
+      <stop offset="1" stop-color="#ff567f"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-2" x1="949" y1="679" x2="1086" y2="865" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#9b1f61"/>
+      <stop offset="0.5" stop-color="#e82a8e"/>
+      <stop offset="1" stop-color="#ce2560"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-3" x1="147" y1="904" x2="632" y2="790" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffb1cc"/>
+      <stop offset="0.333" stop-color="#ff70bd"/>
+      <stop offset="0.667" stop-color="#e82b9a"/>
+      <stop offset="1" stop-color="#a32693"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-4" x1="211.294" y1="526.569" x2="600.294" y2="709.569" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#a62180"/>
+      <stop offset="0.333" stop-color="#ee4cb3"/>
+      <stop offset="0.667" stop-color="#ff94cc"/>
+      <stop offset="1" stop-color="#ffc4d1"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-5" x1="152.151" y1="500" x2="815.387" y2="329.525" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffe0c0"/>
+      <stop offset="0.333" stop-color="#ff98bd"/>
+      <stop offset="0.667" stop-color="#ff64b0"/>
+      <stop offset="1" stop-color="#d83aa2"/>
+    </linearGradient>
+    <linearGradient id="linear-gradient-6" x1="665" y1="768" x2="1111" y2="350" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffd2bf"/>
+      <stop offset="0.5" stop-color="#ff92c8"/>
+      <stop offset="1" stop-color="#f85aa0"/>
+    </linearGradient>
+  </defs>
+  <title>SportsHub — Candy Pop</title>
+  <g id="SH-ribbon">
+    <path id="H-left-reverse" d="M655 393 L727 371 C775 355 814 356 814 384 L814 930 L655 991 Z" fill="url(#linear-gradient-1)"/>
+    <path id="H-right-reverse" d="M949 685 L1109 632 L1109 802 C1109 830 1093 846 1063 858 L949 897 Z" fill="url(#linear-gradient-2)"/>
+    <path id="S-bottom" d="M147 1001 L147 833 C147 827 150.667 822.667 158 820 L505 713 C559 732 605 756 624 780 C650 817 607 844 567 861 Z" fill="url(#linear-gradient-3)"/>
+    <path id="S-middle" d="M159.294 587.569 C159.294 559.569 203.294 538.569 264.294 519.569 L327.294 494.569 L532.294 558.569 C603.294 580.569 640.294 617.569 640.294 666.569 L640.294 777.569 C640.294 795.569 635.294 808.569 625.294 821.569 C652.294 773.569 579.294 740.569 496.294 716.569 L228.294 633.569 C189.294 621.569 159.294 604.569 159.294 587.569 Z" fill="url(#linear-gradient-4)"/>
+    <path id="S-top" d="M152.151 478 C152.151 415 206.89 372 275.563 350 L587.08 255 C646.796 237 678.644 241 717.46 268 C767.223 301 814 339 814 383 C811.014 355 774.19 358 727.412 371 L265.61 523 C203.904 543 156.132 563 161.108 598 C154.141 585 152.151 573 152.151 558 Z" fill="url(#linear-gradient-5)"/>
+    <path id="H-front" d="M655 683 C655 640 687 605 753 585 L949 523 L949 353 L1109 300 L1109 636 L741 751 C690 768 657 803 655 839 Z" fill="url(#linear-gradient-6)"/>
+  </g>
+</svg>

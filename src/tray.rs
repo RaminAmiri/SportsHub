@@ -32,7 +32,8 @@ pub fn update(handle:isize,enabled:bool)->bool{
         }
         item.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;
         item.uCallbackMessage=TRAY_MSG;
-        item.hIcon=LoadIconW(GetModuleHandleW(std::ptr::null()),1usize as *const u16);
+        item.hIcon=SendMessageW(hwnd,WM_GETICON,ICON_BIG as usize,0) as HICON;
+        if item.hIcon.is_null(){item.hIcon=LoadIconW(GetModuleHandleW(std::ptr::null()),1usize as *const u16);}
         for (to,from) in item.szTip.iter_mut().zip("Open SportsHub".encode_utf16()){*to=from;}
         if item.hIcon.is_null()||SetWindowSubclass(hwnd,Some(callback),1,0)==0{return false;}
         if Shell_NotifyIconW(NIM_ADD,&item)==0{
