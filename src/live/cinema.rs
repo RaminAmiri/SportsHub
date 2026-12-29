@@ -154,7 +154,9 @@ impl App {
         {
             self.live.hud = Some(now)
         }
-        let visible = now - self.live.hud.unwrap_or(now) < 2.8
+        let visible = self
+            .playback
+            .show_controls(now - self.live.hud.unwrap_or(now))
             || self.paused
             || self.live.loading()
             || self.live.exhausted
@@ -285,11 +287,28 @@ impl App {
         }
         let x = track.left() + ratio * track.width();
         let hot = self.accent();
-        let thickness = if seek.hovered() || seek.dragged() {
-            5_f32
-        } else {
-            3_f32
-        };
+        let focus = ctx.animate_bool_with_time(
+            seek.id.with("expand"),
+            seek.hovered() || seek.dragged(),
+            0.13,
+        );
+        let thickness = 3_f32 + 2. * focus;
+        if let Some((start, vol)) = self.live.volume_hint.filter(|(t, _)| now - t < 1.) {
+            let fade = ((1. - (now - start)) * 4.).clamp(0., 1.) as f32;
+            let c = pos2(r.center().x, y - 42.);
+            p.rect_filled(
+                Rect::from_center_size(c, vec2(124., 34.)),
+                17,
+                Color32::from_black_alpha(200).gamma_multiply(fade),
+            );
+            p.text(
+                c,
+                Align2::CENTER_CENTER,
+                format!("Volume   {vol}%"),
+                FontId::proportional(15.),
+                Color32::WHITE.gamma_multiply(fade),
+            );
+        }
         if range.is_some() {
             p.line_segment(
                 [track.left_center(), track.right_center()],
@@ -299,7 +318,34 @@ impl App {
                 [track.left_center(), pos2(x, y)],
                 Stroke::new(thickness, hot),
             );
-            p.circle_filled(pos2(x, y), if seek.hovered() { 7. } else { 5. }, hot);
+            p.circle_filled(pos2(x, y), 5. + 2. * focus, hot);
+            if let (Some((lo, hi)), Some(pt)) = (
+                range,
+                seek.hover_pos().or_else(|| seek.interact_pointer_pos()),
+            ) {
+                let px = pt.x.clamp(track.left(), track.right());
+                let seconds =
+                    ((hi - lo) * ((track.right() - px) / track.width()) as f64).round() as u64;
+                let label = if seconds == 0 {
+                    "LIVE".into()
+                } else {
+                    format!("−{}:{:02}", seconds / 60, seconds % 60)
+                };
+                let c = pos2(px.clamp(track.left() + 38., track.right() - 38.), y - 28.);
+                p.rect_filled(
+                    Rect::from_center_size(c, vec2(76., 28.)),
+                    14,
+                    Color32::from_black_alpha(215),
+                );
+                p.text(
+                    c,
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::proportional(14.),
+                    Color32::WHITE,
+                );
+                p.circle_filled(pos2(px, y), 3., Color32::WHITE);
+            }
         }
         let right = Rect::from_center_size(
             pos2(
@@ -356,6 +402,9 @@ impl App {
                 if let Some(pt) = hit.interact_pointer_pos() {
                     vol = ((pt.x - track.left()) / track.width()).clamp(0., 1.) * 100.;
                     p.send(&["set", "volume", &vol.round().to_string()]);
+                    if mute {
+                        p.send(&["set", "mute", "no"]);
+                    }
                 }
                 let thumb = pos2(
                     track.left() + track.width() * (vol / 100.).clamp(0., 1.),

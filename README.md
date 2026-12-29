@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.45.0
+
+Set the controls timeout and arrow-key skip interval in Settings → Playback. Hover over the seek bar to preview the distance from live. Use Up and Down for volume, or drag the volume slider to unmute.
+
 ## Version 0.44.0
 
 Click the date to jump to any day. Appearance adds Midnight, Graphite and Ocean lighting, saturation control and optional fine grain. Adaptive lighting follows the featured teams on Matches and previews your chosen palette in Settings. For a black background choose OLED and turn off Ambient background.

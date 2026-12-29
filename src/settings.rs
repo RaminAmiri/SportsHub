@@ -18,6 +18,70 @@ const SECTIONS: [(Section, &str, u32); 6] = [
     (Section::About, "About", 0xe946),
 ];
 
+const HIDE: [(u64, &str); 5] = [
+    (1500, "1.5 seconds"),
+    (2800, "2.8 seconds"),
+    (5000, "5 seconds"),
+    (8000, "8 seconds"),
+    (0, "Always visible"),
+];
+const SKIP: [(u64, &str); 4] = [
+    (5, "5 seconds"),
+    (10, "10 seconds"),
+    (15, "15 seconds"),
+    (30, "30 seconds"),
+];
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Playback {
+    pub hud_ms: u64,
+    pub skip_secs: u64,
+}
+impl Playback {
+    pub fn load(v: &Value) -> Self {
+        let option = |key: &str, items: &[(u64, &str)]| {
+            items
+                .iter()
+                .find(|row| Some(row.0) == v[key].as_u64())
+                .unwrap_or(&items[1])
+                .0
+        };
+        Self {
+            hud_ms: option("hud_ms", &HIDE),
+            skip_secs: option("skip_secs", &SKIP),
+        }
+    }
+    pub fn show_controls(self, elapsed: f64) -> bool {
+        self.hud_ms == 0 || elapsed * 1000. < self.hud_ms as f64
+    }
+}
+#[test]
+fn playback_preferences() {
+    let old = Playback::load(&Value::Null);
+    assert!(old.show_controls(2.7) && !old.show_controls(2.8));
+    assert_eq!(old.skip_secs, 10);
+    let saved = Playback::load(&json!({"hud_ms":0,"skip_secs":15}));
+    assert!(saved.show_controls(100.));
+    assert_eq!(saved.skip_secs, 15);
+    assert!(Playback::load(&json!({"hud_ms":1,"skip_secs":999})) == old);
+}
+fn preference(ui: &mut Ui, name: &str, value: &mut u64, items: &[(u64, &str)]) {
+    field_row(ui, name, |ui| {
+        ComboBox::from_id_salt(name)
+            .width(FIELD_WIDTH)
+            .selected_text(
+                items
+                    .iter()
+                    .find(|row| row.0 == *value)
+                    .unwrap_or(&items[1])
+                    .1,
+            )
+            .show_ui(ui, |ui| {
+                for &(n, label) in items {
+                    ui.selectable_value(value, n, label);
+                }
+            });
+    });
+}
 impl App {
     pub(super) fn settings(&mut self, ui: &mut Ui) {
         style::form_spacing(ui);
@@ -40,6 +104,24 @@ impl App {
                     ui.heading("Settings");
                 });
                 ui.add_space(16.);
+                let index = SECTIONS
+                    .iter()
+                    .position(|row| row.0 == self.section)
+                    .unwrap_or_default();
+                let offset =
+                    ui.ctx()
+                        .animate_value_with_time(Id::new("settings-rail"), index as f32, 0.18);
+                let origin = ui.next_widget_position() + vec2(0., 44. * offset);
+                ui.painter().rect_filled(
+                    Rect::from_min_size(origin, vec2(nav.width(), 40.)),
+                    11,
+                    self.accent().gamma_multiply(0.12),
+                );
+                ui.painter().rect_filled(
+                    Rect::from_min_size(origin + vec2(1., 10.), vec2(3., 20.)),
+                    2,
+                    self.accent(),
+                );
                 ui.spacing_mut().item_spacing.y = 4.;
                 for (id, name, icon) in SECTIONS {
                     let selected = self.section == id;
@@ -180,6 +262,14 @@ impl App {
                     });
                 }
                 Section::Playback => {
+                    ui.strong("Player controls");
+                    let old = self.playback;
+                    preference(ui, "Hide controls", &mut self.playback.hud_ms, &HIDE);
+                    preference(ui, "Skip interval", &mut self.playback.skip_secs, &SKIP);
+                    if old != self.playback {
+                        self.save_config();
+                    }
+                    divider(ui);
                     let mut hardware = self.hardware;
                     if style::switch(ui, &mut hardware, "Hardware decoding", false).changed() {
                         self.hardware = hardware;
@@ -269,12 +359,20 @@ impl App {
                             for (key, action) in [
                                 ("Space", "Play / pause"),
                                 ("M", "Mute"),
+                                ("↑   ↓", "Volume ±5%"),
                                 ("F", "Fullscreen"),
                                 ("P", "Picture in picture"),
                                 ("←   →", "Seek"),
                                 ("L", "Go live"),
                             ] {
-                                ui.colored_label(self.accent(), key);
+                                Frame::NONE
+                                    .fill(self.accent().gamma_multiply(0.11))
+                                    .corner_radius(6)
+                                    .inner_margin(Margin::symmetric(9, 4))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(52.);
+                                        ui.colored_label(self.accent(), key);
+                                    });
                                 ui.label(action);
                                 ui.end_row();
                             }

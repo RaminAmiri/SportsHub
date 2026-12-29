@@ -142,12 +142,22 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.live.fullscreen));
         }
         if let Some(p) = self.player.as_ref() {
+            if key(Key::ArrowUp) || key(Key::ArrowDown) {
+                let step = if key(Key::ArrowUp) { 5. } else { -5. };
+                let vol = (p.number("volume").unwrap_or(100.) + step)
+                    .round()
+                    .clamp(0., 100.) as u8;
+                p.send(&["set", "volume", &vol.to_string()]);
+                p.send(&["set", "mute", "no"]);
+                self.live.volume_hint = Some((ctx.input(|i| i.time), vol));
+            }
             if key(Key::Space) {
                 p.send(&["cycle", "pause"]);
             }
             if key(Key::ArrowLeft) || key(Key::ArrowRight) {
                 if let Some(now) = p.seconds() {
-                    p.seek(now + if key(Key::ArrowLeft) { -10. } else { 10. });
+                    let step = self.playback.skip_secs as f64;
+                    p.seek(now + if key(Key::ArrowLeft) { -step } else { step });
                 }
             }
             if key(Key::L) {
@@ -284,7 +294,7 @@ impl App {
                 .backdrop_color(Color32::from_black_alpha(85))
                 .frame(
                     Frame::NONE
-                        .fill(style::rgb(0x17191e))
+                        .fill(self.paper())
                         .corner_radius(16)
                         .stroke(Stroke::new(1_f32, Color32::from_white_alpha(32)))
                         .inner_margin(18),

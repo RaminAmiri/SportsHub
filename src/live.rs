@@ -17,6 +17,7 @@ pub(super) struct Live {
     pub(super) startup_error: Option<Instant>,
     pub(super) hud: Option<f64>,
     tools: advanced::Controls,
+    volume_hint: Option<(f64, u8)>,
 }
 
 fn candidates(channels: &[Channel], i: usize, hits: &[usize]) -> Vec<Channel> {
