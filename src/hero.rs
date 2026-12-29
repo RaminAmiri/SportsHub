@@ -177,7 +177,7 @@ fn backdrop_pixels(key: &Background, logos: [Option<&ColorImage>; 2]) -> ColorIm
 impl App {
     fn backdrop(&mut self, ui: &Ui, r: Rect, g: &Game, size: f32) -> TextureId {
         let get = |t: &Team| {
-            [size, 48.].into_iter().find_map(|s| {
+            [size, poster::CREST].into_iter().find_map(|s| {
                 self.logos
                     .get(&(
                         t.logo.clone(),
@@ -340,39 +340,7 @@ impl App {
             (height * 0.375).min(deck.main * 0.165),
             ui.ctx().pixels_per_point(),
         );
-        let color = |team: &Team, fallback: u32| {
-            if let Some(tint) = team.tint {
-                return tint;
-            }
-            let Some(Some((tex, _, img))) = self.logos.get(&(team.logo.clone(), mark_size)) else {
-                return fallback;
-            };
-            ui.ctx().data_mut(|d| {
-                *d.get_temp_mut_or_insert_with(Id::new(("crest-color", tex.id())), || {
-                    let mut bins = [(0u32, [0u32; 3]); 64];
-                    for pixel in img.pixels.iter().step_by((img.pixels.len() / 1600).max(1)) {
-                        if pixel.a() < 200 {
-                            continue;
-                        }
-                        let rgb = [pixel.r(), pixel.g(), pixel.b()];
-                        if rgb.iter().max().unwrap() - rgb.iter().min().unwrap() < 35 {
-                            continue;
-                        }
-                        let idx = rgb.iter().fold(0usize, |a, c| a * 4 + (*c as usize / 64));
-                        bins[idx].0 += 1;
-                        for (sum, c) in bins[idx].1.iter_mut().zip(rgb) {
-                            *sum += c as u32;
-                        }
-                    }
-                    let (n, sum) = bins.into_iter().max_by_key(|b| b.0).unwrap();
-                    if n == 0 {
-                        fallback
-                    } else {
-                        sum.into_iter().fold(0, |v, c| (v << 8) + (c / n))
-                    }
-                })
-            })
-        };
+        let color = |team: &Team, fallback| self.crest_color(ui, team, mark_size, fallback);
         self.featured_colors = Some([
             balanced_tint(color(&featured_game.a, 0x205da1)),
             balanced_tint(color(&featured_game.b, 0x614493)),
@@ -528,9 +496,12 @@ impl App {
             let at = c + vec2(0., side * h * 0.205);
             let pixels = physical_size(full, ui.ctx().pixels_per_point());
             self.preload(&t.logo, pixels);
-            if let Some((tex, dark, _)) = [pixels, physical_size(48., ui.ctx().pixels_per_point())]
-                .into_iter()
-                .find_map(|n| self.logos.get(&(t.logo.clone(), n))?.as_ref())
+            if let Some((tex, dark, _)) = [
+                pixels,
+                physical_size(poster::CREST, ui.ctx().pixels_per_point()),
+            ]
+            .into_iter()
+            .find_map(|n| self.logos.get(&(t.logo.clone(), n))?.as_ref())
             {
                 let dim = tex.size_vec2();
                 if *dark {
@@ -920,7 +891,7 @@ fn spring_settles() {
 }
 
 // Keep very dark crests visible and limit the brightness of white kits.
-fn balanced_tint(rgb: u32) -> u32 {
+pub(super) fn balanced_tint(rgb: u32) -> u32 {
     let c = style::rgb(rgb);
     let peak = c.r().max(c.g()).max(c.b()) as f32;
     if peak < 12. {
@@ -936,4 +907,40 @@ fn team_tint_limits() {
     assert_eq!(balanced_tint(0xffffff), 0xd2d2d2);
     assert_eq!(balanced_tint(0x800040), 0x800040);
     assert_eq!(balanced_tint(0), 0x687187);
+}
+
+impl App {
+    pub(super) fn crest_color(&self, ui: &Ui, team: &Team, mark_size: u32, fallback: u32) -> u32 {
+        if let Some(tint) = team.tint {
+            return tint;
+        }
+        let Some(Some((tex, _, img))) = self.logos.get(&(team.logo.clone(), mark_size)) else {
+            return fallback;
+        };
+        ui.ctx().data_mut(|d| {
+            *d.get_temp_mut_or_insert_with(Id::new(("crest-color", tex.id())), || {
+                let mut bins = [(0u32, [0u32; 3]); 64];
+                for pixel in img.pixels.iter().step_by((img.pixels.len() / 1600).max(1)) {
+                    if pixel.a() < 200 {
+                        continue;
+                    }
+                    let rgb = [pixel.r(), pixel.g(), pixel.b()];
+                    if rgb.iter().max().unwrap() - rgb.iter().min().unwrap() < 35 {
+                        continue;
+                    }
+                    let idx = rgb.iter().fold(0usize, |a, c| a * 4 + (*c as usize / 64));
+                    bins[idx].0 += 1;
+                    for (sum, c) in bins[idx].1.iter_mut().zip(rgb) {
+                        *sum += c as u32;
+                    }
+                }
+                let (n, sum) = bins.into_iter().max_by_key(|b| b.0).unwrap();
+                if n == 0 {
+                    fallback
+                } else {
+                    sum.into_iter().fold(0, |v, c| (v << 8) + (c / n))
+                }
+            })
+        })
+    }
 }

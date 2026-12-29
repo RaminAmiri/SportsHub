@@ -1,5 +1,17 @@
 # SportsHub roadmap
 
+## Desktop polish
+
+- [x] 0.42.0 — Match posters, glass, hover feedback and score changes
+- [ ] 0.43.0 — Carousel physics, parallax, collapsing banner and scrolling
+- [ ] 0.44.0 — Ambient backgrounds, themes and navigation
+- [ ] 0.45.0 — Player and settings
+- [ ] 0.46.0 — Performance, reliability and final polish
+
+For each update, preserve profiles, test, scan and inspect the MSI, and record a separate commit.
+
+## Original milestones
+
 Repository setup and copyright attribution are separate from these five phases.
 After each phase, test the changes, report completed and outstanding items, update this checklist and the Cargo version, commit the version and push it to GitHub. Keep the @Ramiirio attribution in the app and README. Exclude credentials, profiles, caches and build artifacts.
 

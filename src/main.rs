@@ -5,6 +5,7 @@ mod data;
 mod settings;
 use settings::Section;
 mod player;
+mod poster;
 mod selection;
 mod sports;
 mod storage;
@@ -649,7 +650,7 @@ impl App {
             .flat_map(|g| [g.a.logo.clone(), g.b.logo.clone()])
             .collect();
         for url in urls {
-            self.preload(&url, physical_size(48., ctx.pixels_per_point()))
+            self.preload(&url, physical_size(poster::CREST, ctx.pixels_per_point()))
         }
     }
     fn sources(&mut self) {
@@ -935,22 +936,28 @@ impl App {
         if !ui.is_rect_visible(r) {
             return;
         }
-        let hover = ui.ctx().animate_bool_with_time(hit.id, hit.hovered(), 0.16);
+        let over = hit.hovered() && !ui.input(|i| i.pointer.is_decidedly_dragging());
+        let hover = ui.ctx().animate_bool_with_time(hit.id, over, 0.22);
+        let spring = if over {
+            poster::hover_lift(hover)
+        } else {
+            hover
+        };
         let press = ui.ctx().animate_bool_with_time(
             hit.id.with("press"),
             hit.is_pointer_button_down_on(),
             0.09,
         );
-        let lift = hover * (1. - press);
+        let lift = spring * (1. - press);
         let r = r
-            .expand2(r.size() * (0.014 * hover - 0.012 * press))
-            .translate(vec2(0., -2. * lift));
+            .expand2(r.size() * (0.012 * spring - 0.012 * press))
+            .translate(vec2(0., -1.56 * lift));
         ui.painter().add(
             epaint::Shadow {
-                offset: [0, 2 + (3. * lift) as i8],
-                blur: 6 + (9. * lift) as u8,
+                offset: [0, 1 + (2. * lift) as i8],
+                blur: 5 + (6. * lift) as u8,
                 spread: 0,
-                color: Color32::from_black_alpha(70 + (65. * lift) as u8),
+                color: Color32::from_black_alpha(25 + (44. * lift) as u8),
             }
             .as_shape(r, 16),
         );
@@ -960,12 +967,56 @@ impl App {
         let muted = Color32::from_gray(191);
         let live = g.state == 1;
         let fav = self.favorite(g);
-        p.rect_filled(r, 16, Color32::from_rgba_unmultiplied(10, 12, 17, 95));
-        p.rect_filled(
-            r,
-            16,
-            Color32::from_white_alpha((if g.state == 2 { 2 } else { 4 }) + (hover * 5.) as u8),
-        );
+        let minutes = (g.start.timestamp() - Local::now().timestamp() + 59) / 60;
+        let soon = g.state == 0 && (1..=60).contains(&minutes);
+        let now = ui.input(|i| i.time);
+        let visible_score = live
+            && !self.hide
+            && !g.id.starts_with("guide/")
+            && !g.a.score.is_empty()
+            && !g.b.score.is_empty();
+        let changes = poster::changes(ui, g, visible_score, now);
+        let opacity = if g.state == 2 {
+            154
+        } else if live {
+            84
+        } else {
+            105
+        };
+        p.rect_filled(r, 16, Color32::from_rgba_unmultiplied(9, 12, 20, opacity));
+        let pixels = physical_size(poster::CREST, ui.ctx().pixels_per_point());
+        if live && !g.id.starts_with("guide/") {
+            for (i, t) in [&g.a, &g.b].into_iter().enumerate() {
+                let tint = style::rgb(hero::balanced_tint(
+                    self.crest_color(ui, t, pixels, 0x67778d),
+                ));
+                let at = r.center() + vec2(if i == 0 { -0.31 * w } else { 0.31 * w }, 0.);
+                poster::light(
+                    &p,
+                    at,
+                    vec2(w * 0.185, 69.),
+                    tint.gamma_multiply(0.35 + 0.07 * hover + 0.34 * changes[i].pulse(now)),
+                );
+            }
+        } else if soon {
+            poster::light(
+                &p,
+                r.right_top() + vec2(-54., 28.),
+                vec2(52., 27.),
+                accent.gamma_multiply(0.13),
+            );
+        }
+        if hover > 0. {
+            if let Some(pt) = ui.input(|i| i.pointer.hover_pos()) {
+                let at = r.center() + (r.clamp(pt) - r.center()) * 0.36;
+                poster::light(
+                    &p,
+                    at,
+                    vec2(w * 0.31, 44.),
+                    Color32::from_white_alpha((16. * hover) as u8),
+                );
+            }
+        }
         p.rect_stroke(
             r,
             16,
@@ -974,15 +1025,15 @@ impl App {
                 if fav {
                     accent.gamma_multiply(0.6)
                 } else {
-                    Color32::from_white_alpha(6 + (hover * 22.) as u8)
+                    Color32::from_white_alpha(3 + (hover * 14.) as u8)
                 },
             ),
             StrokeKind::Inside,
         );
         p.hline(
             r.left() + 17. ..=r.right() - 17.,
-            r.top() + 0.6,
-            Stroke::new(1_f32, Color32::from_white_alpha(5)),
+            r.top() + 1.4,
+            Stroke::new(1_f32, Color32::from_white_alpha(9 + (hover * 19.) as u8)),
         );
         let x = r.center().x;
         let y = r.top();
@@ -1025,8 +1076,6 @@ impl App {
                 left += 24.;
             }
         }
-        let minutes = (g.start.timestamp() - Local::now().timestamp() + 59) / 60;
-        let soon = g.state == 0 && (1..=60).contains(&minutes);
         let tag = match g.state {
             1 => "LIVE".to_owned(),
             2 => "Final".to_owned(),
@@ -1079,10 +1128,9 @@ impl App {
                 accent,
             );
         } else {
-            for (t, dir) in [(&g.a, -1.), (&g.b, 1.)] {
+            for (i, (t, dir)) in [(&g.a, -1.), (&g.b, 1.)].into_iter().enumerate() {
                 let cx = x + dir * w * 0.325;
                 let center = pos2(cx, y + 71.);
-                let pixels = physical_size(48., ui.ctx().pixels_per_point());
                 if !matches!(self.logos.get(&(t.logo.clone(), pixels)), Some(Some(_))) {
                     let initials: String = t
                         .name
@@ -1093,7 +1141,31 @@ impl App {
                     p.circle_filled(center, 22., Color32::from_white_alpha(5));
                     text(center, Align2::CENTER_CENTER, &initials, 15., 40., muted);
                 }
-                self.logo(ui, t, center, 48.);
+                // Scale the existing texture so score motion never creates extra cache keys.
+                let pulse = changes[i].pulse(now);
+                if pulse > 0. {
+                    if let Some(Some((tex, dark, _))) = self.logos.get(&(t.logo.clone(), pixels)) {
+                        let scale = 1. + 0.09 * pulse;
+                        if *dark {
+                            p.circle_filled(
+                                center,
+                                poster::CREST * 0.535 * scale,
+                                Color32::from_gray(237),
+                            );
+                        }
+                        p.image(
+                            tex.id(),
+                            Rect::from_center_size(
+                                center,
+                                tex.size_vec2() * scale / ui.ctx().pixels_per_point(),
+                            ),
+                            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                            Color32::WHITE,
+                        );
+                    }
+                } else {
+                    self.logo(ui, t, center, poster::CREST);
+                }
                 let name = if t.code.is_empty() { &t.name } else { &t.code };
                 text(
                     pos2(cx, y + 118.),
@@ -1105,43 +1177,47 @@ impl App {
                 );
             }
             let score = g.score(self.hide);
-            let mut flash = false;
-            if live && !self.hide {
-                let now = ui.input(|i| i.time);
-                let key = Id::new(("live-score", g.l, &g.id));
-                flash = ui.ctx().data_mut(|d| {
-                    let state = d.get_temp_mut_or_insert_with(key, || (score.clone(), -10_f64));
-                    if state.0 != score {
-                        *state = (score.clone(), now);
-                    }
-                    now - state.1 < 0.85
-                });
-                if flash {
-                    ui.ctx().request_repaint_after(Duration::from_millis(60));
+            let score_width = w * 0.65 - 62.;
+            if visible_score
+                && [&g.a.score, &g.b.score]
+                    .iter()
+                    .all(|v| v.len() <= 3 && v.bytes().all(|b| b.is_ascii_digit()))
+            {
+                let digits = g.a.score.len().max(g.b.score.len()) as f32;
+                let font = (score_width / (digits * 1.28 + 1.)).min(29.);
+                let lane = font * 0.64 * digits;
+                let center = pos2(x, y + 62.);
+                text(center, Align2::CENTER_CENTER, "–", font * 0.8, font, muted);
+                for (i, change) in changes.iter().enumerate() {
+                    let offset = (lane + font * 0.87) * 0.5;
+                    change.roll(
+                        &p,
+                        center + vec2(if i == 0 { -offset } else { offset }, 0.),
+                        lane + 2.,
+                        font,
+                        accent,
+                        now,
+                    );
                 }
+            } else {
+                let size =
+                    (score_width * 1.54 / score.chars().count().max(1) as f32).clamp(10., 26.);
+                text(
+                    pos2(x, y + if live && !self.hide { 63. } else { 71. }),
+                    Align2::CENTER_CENTER,
+                    &score,
+                    size,
+                    score_width,
+                    if g.state == 2 { muted } else { Color32::WHITE },
+                );
             }
-            let size = (w * 0.74 / score.chars().count().max(1) as f32).clamp(11., 26.);
-            text(
-                pos2(x, y + if live && !self.hide { 63. } else { 71. }),
-                Align2::CENTER_CENTER,
-                &score,
-                size,
-                w * 0.65 - 52.,
-                if flash {
-                    accent
-                } else if g.state == 2 {
-                    muted
-                } else {
-                    Color32::WHITE
-                },
-            );
             if live && !self.hide {
                 text(
                     pos2(x, y + 90.),
                     Align2::CENTER_CENTER,
                     &g.status,
                     12.,
-                    w * 0.65 - 48.,
+                    w * 0.65 - 58.,
                     muted,
                 );
             }

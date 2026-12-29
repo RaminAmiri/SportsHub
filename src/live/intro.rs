@@ -94,7 +94,7 @@ impl App {
                     .is_some_and(Option::is_some);
                 if !ready {
                     self.preload(&team.logo, pixels);
-                    let small = physical_size(48., ui.ctx().pixels_per_point());
+                    let small = physical_size(poster::CREST, ui.ctx().pixels_per_point());
                     if let Some(Some((texture, _, _))) = self.logos.get(&(team.logo.clone(), small))
                     {
                         let dim = texture.size_vec2();
