@@ -146,7 +146,7 @@ fn cache(url: &str) -> PathBuf {
 enum Msg {
     LeagueArt(usize, String),
 
-    Cached(Source, Vec<Channel>),
+    Cached(Source, Vec<Channel>, Vec<Station>),
     Upgrade(String),
     CacheSize(u64),
     Scores(u64, Vec<Game>),
@@ -154,7 +154,7 @@ enum Msg {
 
     Profile(String, Value, Vec<Game>),
     Account(Source, String),
-    Channels(Source, Vec<Channel>, String),
+    Channels(Source, Vec<Channel>, String, Vec<Station>),
     Logo((String, u32), Option<(ColorImage, bool)>),
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -200,6 +200,7 @@ struct App {
     logos: HashMap<(String, u32), Option<(TextureHandle, bool, std::sync::Arc<ColorImage>)>>,
     waiting: HashSet<(String, u32)>,
     channels: Vec<Channel>,
+    stations: Vec<Station>,
     fights: Vec<Broadcast>,
     source: Source,
     draft: Source,
@@ -331,6 +332,7 @@ impl App {
             logos: HashMap::new(),
             waiting: HashSet::new(),
             channels: vec![],
+            stations: vec![],
             fights: vec![],
             draft: source.clone(),
             guide_rows: [&source.guide, &source.custom]
@@ -443,7 +445,8 @@ impl App {
                     .ok()
                     .and_then(|b| storage::restore(&source, b))
                 {
-                    let _ = tx.send(Msg::Cached(source, c));
+                    let index = Station::index(&c);
+                    let _ = tx.send(Msg::Cached(source, c, index));
                 }
             }
             let _ = tx.send(Msg::CacheSize(storage::trim(&dir(), 128 * 1024 * 1024)));
@@ -675,7 +678,8 @@ impl App {
                     let _ = storage::atomic(&dir().join("guide.bin"), &b);
                 }
             }
-            let _ = tx.send(Msg::Channels(source.clone(), c, s));
+            let index = Station::index(&c);
+            let _ = tx.send(Msg::Channels(source.clone(), c, s, index));
             if ok {
                 let label = source.account();
                 let _ = tx.send(Msg::Account(source, label));
@@ -723,9 +727,10 @@ impl App {
                 }
                 Msg::CacheSize(bytes) => self.cache_size = bytes,
                 Msg::Upgrade(label) => self.upgrade = label,
-                Msg::Cached(src, channels) => {
+                Msg::Cached(src, channels, index) => {
                     if src == self.source && self.channels.is_empty() {
                         self.fights = fights(&channels);
+                        self.stations = index;
                         self.channels = channels;
                         self.browser.invalidate();
                         self.refresh_source_search();
@@ -733,21 +738,10 @@ impl App {
                         self.guide_status = "Saved guide · refreshing".into();
                     }
                 }
-                Msg::Channels(source, mut c, mut s) => {
+                Msg::Channels(source, mut c, mut s, index) => {
                     let retry = c.is_empty() || s.contains("Guide unavailable");
                     if retry && source == self.source && !self.channels.is_empty() {
-                        let prior: HashMap<_, _> = self
-                            .channels
-                            .iter()
-                            .map(|ch| (ch.id.as_str(), ch))
-                            .collect();
-                        for ch in &mut c {
-                            if let Some(old) =
-                                prior.get(ch.id.as_str()).filter(|_| ch.programs.is_empty())
-                            {
-                                ch.programs = old.programs.clone()
-                            }
-                        }
+                        restore_listings(&self.channels, &mut c);
                         advance(&mut c, Local::now().timestamp());
                         s.push_str(" · Keeping saved listings");
                     }
@@ -795,6 +789,7 @@ impl App {
                             }
                         }
                         self.fights = fights(&c);
+                        self.stations = index;
                         self.channels = c;
                         self.browser.invalidate();
                         self.refresh_source_search();
@@ -917,6 +912,7 @@ impl App {
                 .unwrap_or_default();
         }
 
+        let rank = match_rank(g);
         let mut hits: Vec<_> = self
             .channels
             .iter()
@@ -925,7 +921,7 @@ impl App {
                 let q = if self.pins.get(&g.id) == Some(&c.name) {
                     200
                 } else {
-                    quality(c, g)
+                    rank(c, self.stations.get(i))
                 };
                 (q > 0).then_some((q, i))
             })

@@ -6,7 +6,7 @@
 - [x] 0.43.0 — Carousel physics, parallax, collapsing banner and scrolling
 - [x] 0.44.0 — Ambient backgrounds, themes and navigation
 - [x] 0.45.0 — Player and settings
-- [ ] 0.46.0 — Performance, reliability and final polish
+- [x] 0.46.0 — Performance, reliability and final polish
 
 For each update, preserve profiles, test, scan and inspect the MSI, and record a separate commit.
 

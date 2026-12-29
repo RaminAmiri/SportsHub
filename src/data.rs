@@ -566,11 +566,63 @@ pub fn variant(name: &str) -> (String, &'static str) {
         .join(" ");
     (key, tier)
 }
+// Prepared on the provider worker. Keep only public station names, never stream URLs.
+pub struct Station {
+    name: String,
+    pub variant: String,
+}
+impl Station {
+    pub fn index(channels: &[Channel]) -> Vec<Self> {
+        channels
+            .iter()
+            .map(|c| Self {
+                name: format!(" {} ", words(&c.name)),
+                variant: variant(&c.name).0,
+            })
+            .collect()
+    }
+}
+fn needle(value: &str) -> Option<String> {
+    let key = words(value);
+    (key.len() >= 3).then(|| format!(" {key} "))
+}
+pub fn match_rank(game: &Game) -> impl Fn(&Channel, Option<&Station>) -> i32 {
+    let teams = [&game.a, &game.b].map(|t| (needle(&t.name), needle(&t.code)));
+    let networks: Vec<_> = game.networks.iter().filter_map(|n| needle(n)).collect();
+    move |c, entry| {
+        let raw;
+        let station = if let Some(e) = entry {
+            &e.name
+        } else {
+            raw = format!(" {} ", words(&c.name));
+            &raw
+        };
+        // Guide titles can change between clicks, so read them at match time.
+        let program = if c.now.is_empty() {
+            String::new()
+        } else {
+            format!(" {} ", words(&c.now))
+        };
+        let team = |(name, code): &(Option<String>, Option<String>)| {
+            name.as_ref()
+                .is_some_and(|s| station.contains(s) || program.contains(s))
+                || code.as_ref().is_some_and(|s| program.contains(s))
+        };
+        match (team(&teams[0]), team(&teams[1])) {
+            (true, true) => 100,
+            (true, false) | (false, true) => 50,
+            _ if networks.iter().any(|n| station.contains(n)) => 20,
+            _ => 0,
+        }
+    }
+}
+#[cfg(test)]
 fn includes(text: &str, term: &str) -> bool {
     let term = words(term);
     term.len() >= 3 && format!(" {text} ").contains(&format!(" {term} "))
 }
-pub fn quality(c: &Channel, g: &Game) -> i32 {
+#[cfg(test)]
+fn quality(c: &Channel, g: &Game) -> i32 {
     let program = words(&c.now);
     let station = words(&c.name);
     let team = |t: &Team| {
@@ -674,4 +726,94 @@ fn poster_hides_live_score() {
     g.state = 1;
     assert_eq!(g.score(true), "LIVE");
     assert_eq!(g.venue, "Old Trafford");
+}
+
+#[test]
+fn indexed_ranking_matches_reference() {
+    let mut game = Game {
+        l: 0,
+        id: String::new(),
+        a: Team::default(),
+        b: Team::default(),
+        start: Local::now(),
+        state: 1,
+        status: String::new(),
+        venue: String::new(),
+        networks: vec!["ESPN 1".into()],
+    };
+    game.a.name = "Real Madrid".into();
+    game.b.name = "Getafe".into();
+    game.a.code = "RMA".into();
+    let rank = match_rank(&game);
+    let bench = std::env::var_os("SPORTSHUB_BENCH").is_some();
+    let channels: Vec<_> = (0..if bench { 58000 } else { 8 })
+        .map(|i| Channel {
+            name: ["ESPN 12", "US: ESPN 1 HD", "Real-Madrid", "Other"][i % 4].into(),
+            now: if i % 5 == 0 {
+                "RMA vs Getafe".into()
+            } else {
+                String::new()
+            },
+            ..Default::default()
+        })
+        .collect();
+    let index = Station::index(&channels);
+    let start = std::time::Instant::now();
+    let expected: Vec<_> = channels.iter().map(|c| quality(c, &game)).collect();
+    let before = start.elapsed();
+    let start = std::time::Instant::now();
+    let actual: Vec<_> = channels
+        .iter()
+        .zip(&index)
+        .map(|(c, s)| rank(c, Some(s)))
+        .collect();
+    let after = start.elapsed();
+    assert_eq!(actual, expected);
+    if bench {
+        println!("58k rankings: reference {before:?}, indexed {after:?}");
+    }
+    let mut changed = channels[0].clone();
+    changed.now.clear();
+    assert_eq!(rank(&changed, Some(&index[0])), 0);
+    assert_eq!(rank(&channels[0], None), 100);
+}
+
+pub fn restore_listings(previous: &[Channel], incoming: &mut [Channel]) {
+    let mut prior = std::collections::HashMap::new();
+    for ch in previous.iter().filter(|c| !c.programs.is_empty()) {
+        // Providers often omit guide IDs. Only reuse those listings for the same stream.
+        let key = if ch.id.trim().is_empty() {
+            (false, ch.url.as_str())
+        } else {
+            (true, ch.id.as_str())
+        };
+        if !key.1.is_empty() {
+            prior.insert(key, &ch.programs);
+        }
+    }
+    for ch in incoming.iter_mut().filter(|c| c.programs.is_empty()) {
+        let key = if ch.id.trim().is_empty() {
+            (false, ch.url.as_str())
+        } else {
+            (true, ch.id.as_str())
+        };
+        if let Some(old) = prior.get(&key) {
+            ch.programs.clone_from(old);
+        }
+    }
+}
+#[test]
+fn missing_guide_ids_never_share_listings() {
+    let prev = Channel {
+        url: "one".into(),
+        programs: vec![(1, 2, "Match".into())],
+        ..Default::default()
+    };
+    let mut channels = ["two", "one", ""].map(|s| Channel {
+        url: s.into(),
+        ..Default::default()
+    });
+    restore_listings(&[prev], &mut channels);
+    assert!(channels[0].programs.is_empty() && channels[2].programs.is_empty());
+    assert_eq!(channels[1].programs[0].2, "Match");
 }

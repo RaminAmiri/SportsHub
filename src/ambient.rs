@@ -123,11 +123,20 @@ impl Ambient {
             self.level as f32 * 0.0038,
             if speed == 0. { 0. } else { 0.18 },
         );
-        let shape = field(rect, palette, base, *phase, strength, 36);
-        if let Shape::Mesh(grid) = &shape {
-            ctx.data_mut(|d| d.insert_temp(Id::new("field"), Backdrop(rect, grid.clone())));
+        let id = Id::new("field");
+        let key = (palette, base, *phase, strength);
+        let cached = ctx
+            .data(|d| d.get_temp::<Backdrop>(id))
+            .filter(|b| b.0 == rect && b.2 == key);
+        if let Some(bg) = cached {
+            painter.add(Shape::Mesh(bg.1));
+        } else {
+            let shape = field(rect, palette, base, *phase, strength, 36);
+            if let Shape::Mesh(grid) = &shape {
+                ctx.data_mut(|d| d.insert_temp(id, Backdrop(rect, grid.clone(), key)));
+            }
+            painter.add(shape);
         }
-        painter.add(shape);
         if self.grain {
             let id = Id::new("ambient-grain");
             let tile = ctx
@@ -383,7 +392,11 @@ mod tests {
 
 // Share the coarse background grid. Sampling it avoids a GPU readback on every frame.
 #[derive(Clone)]
-struct Backdrop(Rect, std::sync::Arc<Mesh>);
+struct Backdrop(
+    Rect,
+    std::sync::Arc<Mesh>,
+    ([[u8; 3]; 3], Color32, f32, f32),
+);
 impl Backdrop {
     fn at(&self, p: Pos2) -> Color32 {
         let uv = (p - self.0.min) / self.0.size() * 36.;

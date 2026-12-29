@@ -145,13 +145,16 @@ impl Player {
         if unsafe { (self.render)(self.renderer, params.as_mut_ptr()) } < 0 {
             return None;
         }
-        for pixel in self.pixels.chunks_exact_mut(4) {
-            pixel[3] = 255;
-        }
-        Some(eframe::egui::ColorImage::from_rgba_premultiplied(
-            [w, h],
-            &self.pixels,
-        ))
+        // Convert rgb0 in one pass without writing alpha back to the render buffer.
+        let pixels = self
+            .pixels
+            .chunks_exact(4)
+            .map(|p| eframe::egui::Color32::from_rgb(p[0], p[1], p[2]))
+            .collect();
+        Some(eframe::egui::ColorImage {
+            size: [w, h],
+            pixels,
+        })
     }
     pub fn seconds(&self) -> Option<f64> {
         self.number("time-pos")

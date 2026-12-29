@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.46.0
+
+Channel names are indexed during playlist loading. Playback scales rendering to the visible video area and skips hidden frames when minimized outside picture-in-picture. Unchanged backgrounds reuse the previous mesh. Guide recovery distinguishes channels without guide IDs by stream URL.
+
 ## Version 0.45.0
 
 Set the controls timeout and arrow-key skip interval in Settings → Playback. Hover over the seek bar to preview the distance from live. Use Up and Down for volume, or drag the volume slider to unmute.

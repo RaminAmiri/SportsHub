@@ -20,7 +20,12 @@ pub(super) struct Live {
     volume_hint: Option<(f64, u8)>,
 }
 
-fn candidates(channels: &[Channel], i: usize, hits: &[usize]) -> Vec<Channel> {
+fn candidates(
+    channels: &[Channel],
+    stations: &[Station],
+    i: usize,
+    hits: &[usize],
+) -> Vec<Channel> {
     let mut result = vec![channels[i].clone()];
     let key = variant(&channels[i].name).0;
     let mut seen = HashSet::from([channels[i].url.clone()]);
@@ -29,13 +34,19 @@ fn candidates(channels: &[Channel], i: usize, hits: &[usize]) -> Vec<Channel> {
             result.push(c.clone());
         }
     };
-    for c in channels {
-        if !key.is_empty() && variant(&c.name).0 == key {
+    for (j, c) in channels.iter().enumerate() {
+        if !key.is_empty()
+            && stations
+                .get(j)
+                .map_or_else(|| variant(&c.name).0 == key, |s| s.variant == key)
+        {
             add(c)
         }
     }
     for &j in hits.iter().take(10) {
-        add(&channels[j])
+        if let Some(c) = channels.get(j) {
+            add(c)
+        }
     }
     result
 }
@@ -60,7 +71,7 @@ impl Live {
 }
 impl App {
     pub(super) fn play(&mut self, i: usize, hits: &[usize]) {
-        let queue = candidates(&self.channels, i, hits);
+        let queue = candidates(&self.channels, &self.stations, i, hits);
         self.live = Live {
             queue,
             ..Default::default()
@@ -145,10 +156,14 @@ impl App {
         if self.live.progress.is_none() && !self.live.tools.pip {
             return;
         }
-        let width =
-            ((ctx.screen_rect().width() * ctx.pixels_per_point()) as usize).clamp(320, 1920) / 32
-                * 32;
-        let width = if self.live.tools.pip { 768 } else { width };
+        if !self.live.tools.pip && ctx.input(|i| i.viewport().minimized == Some(true)) {
+            return;
+        }
+        let width = if self.live.tools.pip {
+            768
+        } else {
+            frame_width(ctx.screen_rect().size() * ctx.pixels_per_point())
+        };
         if (self.paused || unchanged && pos.is_some())
             && self
                 .live
@@ -207,7 +222,7 @@ mod tests {
             url: name.into(),
             ..Default::default()
         });
-        let queue = candidates(&list, 0, &[2, 0]);
+        let queue = candidates(&list, &Station::index(&list), 0, &[2, 0, 99]);
         assert_eq!(
             queue.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
             ["Sky HD", "Sky SD", "Other"]
@@ -223,4 +238,16 @@ mod tests {
         assert!(!live.recover());
         assert!(live.exhausted);
     }
+}
+
+// Round up to a complete 32-pixel block to retain detail at fractional DPI.
+fn frame_width(size: Vec2) -> usize {
+    ((size.x.min(size.y * 16. / 9.).clamp(320., 1920.) / 32.).ceil() as usize) * 32
+}
+#[test]
+fn bounded_frame_size() {
+    assert_eq!(frame_width(vec2(1920., 540.)), 960);
+    assert_eq!(frame_width(vec2(3840., 2160.)), 1920);
+    assert_eq!(frame_width(vec2(1., 1.)), 320);
+    assert_eq!(frame_width(vec2(961., 900.)), 992);
 }
