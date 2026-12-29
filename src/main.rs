@@ -1416,6 +1416,13 @@ impl App {
             ui.weak("No matching stream found. Check your playlist and guide in Settings.");
             ui.ctx().request_repaint_after(Duration::from_millis(500));
         }
+        if self
+            .live
+            .startup_error
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(8))
+        {
+            ui.label("Video player could not start. Check that libmpv-2.dll is installed beside SportsHub.");
+        }
         if self.selection.enabled.is_empty() {
             ui.label("No sports selected.");
             if ui.button("Choose sports and leagues").clicked() {

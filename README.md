@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.43.1
+
+Fixes live video startup with the bundled libmpv build, which omits the optional ytdl hook. External scripts remain disabled. The Matches screen now reports player initialization failures.
+
 ## Version 0.43.0
 
 Swipe the featured banner sideways to browse. A fast flick can advance up to three matches. Drag vertically to scroll the schedule. The banner shrinks to the two crests and score, then fades as you scroll. Rotation pauses during hover, while scrolling down the schedule, and when the window loses focus.

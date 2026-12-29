@@ -27,6 +27,16 @@ fn valid_stream(source: &str) -> bool {
         && url::Url::parse(source).is_ok_and(|url| url.has_host())
 }
 
+// A build without the optional yt-dlp hook has no hook to turn off.
+// All other errors, including failure to disable config or scripts, are fatal.
+fn disable_extensions(mut set: impl FnMut(&std::ffi::CStr, &std::ffi::CStr) -> i32) -> bool {
+    const MPV_ERROR_OPTION_NOT_FOUND: i32 = -5;
+    set(c"config", c"no") >= 0
+        && set(c"load-scripts", c"no") >= 0
+        && set(c"scripts", c"") >= 0
+        && matches!(set(c"ytdl", c"no"), MPV_ERROR_OPTION_NOT_FOUND | 0..)
+}
+
 impl Player {
     pub fn new() -> Option<Self> {
         unsafe {
@@ -63,11 +73,9 @@ impl Player {
                 return None;
             }
             // These are required safeguards. Other playback options are best effort.
-            for name in [c"config", c"load-scripts", c"ytdl"] {
-                if opt(h, name.as_ptr(), c"no".as_ptr()) < 0 {
-                    dispose(h);
-                    return None;
-                }
+            if !disable_extensions(|name, value| opt(h, name.as_ptr(), value.as_ptr())) {
+                dispose(h);
+                return None;
             }
             for (k, v) in [
                 ("vo", "libmpv"),
@@ -279,5 +287,29 @@ fn stream_sources_at_playback_boundary() {
         "https://example.org\\file",
     ] {
         assert!(!valid_stream(source));
+    }
+}
+
+#[test]
+fn player_accepts_only_missing_optional_hook() {
+    assert!(disable_extensions(|_, _| 0));
+    for (name, error, expected) in [
+        (c"config", -5, false),
+        (c"load-scripts", -5, false),
+        (c"scripts", -5, false),
+        (c"ytdl", -5, true),
+        (c"ytdl", -7, false),
+    ] {
+        assert_eq!(
+            disable_extensions(|key, value| {
+                assert_eq!(value, if key == c"scripts" { c"" } else { c"no" });
+                if key == name {
+                    error
+                } else {
+                    0
+                }
+            }),
+            expected
+        );
     }
 }

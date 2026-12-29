@@ -14,6 +14,7 @@ pub(super) struct Live {
     pub(super) fixture: Option<(String, String)>,
     pub(super) fullscreen: bool,
     exhausted: bool,
+    pub(super) startup_error: Option<Instant>,
     pub(super) hud: Option<f64>,
     tools: advanced::Controls,
 }
@@ -71,6 +72,7 @@ impl App {
         }
         let c = &self.live.queue[self.live.index];
         let Some(p) = &self.player else {
+            self.live.startup_error = Some(Instant::now());
             self.feedback = "Player unavailable. Check libmpv-2.dll beside SportsHub.".into();
             return;
         };
