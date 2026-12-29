@@ -59,6 +59,8 @@ pub struct Selection {
     query: String,
     pub(super) expanded: HashSet<String>,
     selected_only: bool,
+    priority_list: Vec<usize>,
+    art: Vec<(Rect, Rect, Option<usize>, String)>,
     columns: bool,
     active: &'static str,
     location: (&'static str, &'static str),
@@ -103,7 +105,55 @@ fn location(group: &'static str, name: &str) -> (&'static str, &'static str) {
 fn defaults() -> HashSet<usize> {
     (0..16).chain([17, 19, 21, 22]).collect()
 }
+
+fn load_order(v: &Value) -> Vec<usize> {
+    let mut ids = Vec::new();
+    if let Some(array) = v["league_order"].as_array() {
+        for key in array.iter().take(LEAGUES.len()) {
+            if let Some(id) = LEAGUES.iter().position(|l| key == l.1) {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+    }
+    for i in 0..LEAGUES.len() {
+        if !ids.contains(&i) {
+            ids.push(i);
+        }
+    }
+    ids
+}
+fn flag(country: &str) -> Option<String> {
+    let code = match country {
+        "England" => "gb-eng",
+        "Scotland" => "gb-sct",
+        "Turkey" => "tr",
+        _ => include_str!("regions.txt").lines().find_map(|row| {
+            let mut cells = row.split('|');
+            let code = cells.next()?;
+            (cells.nth(1)? == country).then_some(code)
+        })?,
+    };
+    Some(format!(
+        "https://flagcdn.com/w80/{}.png",
+        code.to_ascii_lowercase()
+    ))
+}
 impl Selection {
+    pub fn league_order(&self) -> Vec<&'static str> {
+        self.priority_list.iter().map(|&i| LEAGUES[i].1).collect()
+    }
+    fn reorder(&mut self, src: usize, dst: usize) {
+        if src == dst || sport_key(LEAGUES[src].1) != sport_key(LEAGUES[dst].1) {
+            return;
+        }
+        let from = self.priority_list.iter().position(|&v| v == src).unwrap();
+        let to = self.priority_list.iter().position(|&v| v == dst).unwrap();
+        self.priority_list.remove(from);
+        self.priority_list.insert(to, src);
+    }
+
     fn priority(&self, league: usize) -> usize {
         let key = sport_key(LEAGUES[league].1);
         self.order
@@ -122,11 +172,18 @@ impl Selection {
     ) -> impl Iterator<Item = (usize, Vec<&'a Game>)> {
         let mut rows = std::collections::BTreeMap::new();
         for g in games {
-            rows.entry((self.priority(g.l), g.l))
-                .or_insert_with(Vec::new)
-                .push(g);
+            rows.entry((
+                self.priority(g.l),
+                self.priority_list
+                    .iter()
+                    .position(|&id| id == g.l)
+                    .unwrap_or(g.l),
+                g.l,
+            ))
+            .or_insert_with(Vec::new)
+            .push(g);
         }
-        rows.into_iter().map(|((_, league), row)| (league, row))
+        rows.into_iter().map(|((_, _, league), row)| (league, row))
     }
 
     pub fn load(v: &Value) -> Self {
@@ -146,6 +203,8 @@ impl Selection {
             query: String::new(),
             expanded: HashSet::new(),
             selected_only: false,
+            priority_list: load_order(v),
+            art: vec![],
             columns: false,
             active: "soccer",
             location: FOOTBALL
@@ -419,6 +478,7 @@ impl Selection {
             style::switch(ui, &mut self.selected_only, "Selected only", false);
             if ui.button("Restore defaults").clicked() {
                 self.enabled = defaults();
+                self.priority_list = load_order(&Value::Null);
                 self.order = sport_order(&Value::Null);
                 self.expanded.clear();
                 self.query.clear();
@@ -495,13 +555,86 @@ impl Selection {
                 }
             }
         });
-        for &i in ids {
+        let mut sorted = ids.to_vec();
+        sorted.sort_by_cached_key(|i| self.priority_list.iter().position(|v| v == i));
+        let mut moved = None;
+        for i in sorted {
             let label = if sport_key(LEAGUES[i].1) == "soccer" {
                 FOOTBALL.iter().find(|r| r.0 == i).unwrap().4
             } else {
                 LEAGUES[i].0
             };
-            ui.push_id(i, |ui| self.check(ui, i, label));
+            let row = ui
+                .push_id(i, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.;
+                        let (handle, hit) = ui.allocate_exact_size(vec2(18., 34.), Sense::drag());
+                        for dx in [-2.5, 2.5] {
+                            for dy in [-5., 0., 5.] {
+                                ui.painter().circle_filled(
+                                    handle.center() + vec2(dx, dy),
+                                    1.3,
+                                    Color32::GRAY,
+                                );
+                            }
+                        }
+                        hit.dnd_set_drag_payload(i);
+                        if hit.dragged() {
+                            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                            if let Some(pt) = ui.ctx().pointer_hover_pos() {
+                                let p =
+                                    ui.ctx().layer_painter(LayerId::new(Order::Tooltip, hit.id));
+                                let text = p.layout_no_wrap(
+                                    label.to_owned(),
+                                    FontId::proportional(14.),
+                                    Color32::WHITE,
+                                );
+                                let r = Rect::from_center_size(pt, text.size() + vec2(28., 16.));
+                                p.rect_filled(r, 10, Color32::from_rgb(42, 47, 57));
+                                p.galley(r.min + vec2(14., 8.), text, Color32::WHITE);
+                                let clip = ui.clip_rect();
+                                if pt.y < clip.top() + 24. {
+                                    ui.scroll_with_delta(vec2(0., 8.));
+                                } else if pt.y > clip.bottom() - 24. {
+                                    ui.scroll_with_delta(vec2(0., -8.));
+                                }
+                            }
+                        }
+                        hit.on_hover_cursor(CursorIcon::Grab);
+                        let (logo, _) = ui.allocate_exact_size(Vec2::splat(22.), Sense::hover());
+                        if ui.is_rect_visible(logo) {
+                            self.art
+                                .push((logo, ui.clip_rect(), Some(i), String::new()));
+                        }
+                        self.check(ui, i, label);
+                    })
+                    .response
+                })
+                .inner;
+            if let Some(src) = row.dnd_hover_payload::<usize>() {
+                if *src != i && ids.contains(&src) {
+                    ui.painter().hline(
+                        row.rect.x_range(),
+                        row.rect.center().y
+                            + if self.priority_list.iter().position(|x| *x == *src)
+                                < self.priority_list.iter().position(|x| *x == i)
+                            {
+                                row.rect.height() / 2.
+                            } else {
+                                -row.rect.height() / 2.
+                            },
+                        Stroke::new(2_f32, ui.visuals().hyperlink_color),
+                    );
+                }
+            }
+            if let Some(src) = row.dnd_release_payload::<usize>() {
+                if ids.contains(&src) {
+                    moved = Some((*src, i));
+                }
+            }
+        }
+        if let Some((a, b)) = moved {
+            self.reorder(a, b);
         }
     }
     fn branch(&mut self, ui: &mut Ui, key: &str, accent: Color32) {
@@ -602,13 +735,26 @@ impl Selection {
                         accent.gamma_multiply(if selected { 0.16 } else { 0.07 }),
                     );
                 }
+                if ui.is_rect_visible(r) {
+                    if let Some(url) = flag(country) {
+                        self.art.push((
+                            Rect::from_center_size(
+                                r.left_center() + vec2(18., 0.),
+                                Vec2::splat(20.),
+                            ),
+                            ui.clip_rect(),
+                            None,
+                            url,
+                        ));
+                    }
+                }
                 let label = match country {
                     "Continental competitions" => "Continental",
                     "World competitions" => "World",
                     s => s,
                 };
                 p.text(
-                    r.left_center() + vec2(12., 0.),
+                    r.left_center() + vec2(36., 0.),
                     Align2::LEFT_CENTER,
                     label,
                     FontId::proportional(14.),
@@ -712,7 +858,8 @@ impl Selection {
                         let (region, country) = location(group, title);
                         terms.push_str(&format!(" {title} {region} {country} {group}"));
                     }
-                    if !terms.to_lowercase().contains(&q) {
+                    let folded = terms.to_lowercase();
+                    if !q.split_whitespace().all(|token| folded.contains(token)) {
                         continue;
                     }
                 }
@@ -750,6 +897,7 @@ impl App {
     pub fn sport_settings(&mut self, ui: &mut Ui) {
         let accent = self.accent();
         let old_order = self.selection.order.clone();
+        let old_leagues = self.selection.priority_list.clone();
         let old = self.selection.enabled.clone();
         let old_place = self.selection.location;
         self.selection.columns = ui.available_width() >= 590.
@@ -772,6 +920,32 @@ impl App {
                 .auto_shrink([false, true])
                 .show(ui, |ui| self.selection.list_sports(ui, accent));
         }
+        for (rect, clip, id, mut url) in std::mem::take(&mut self.selection.art) {
+            if let Some(i) = id {
+                url = self
+                    .leagues
+                    .get(&i)
+                    .cloned()
+                    .or_else(|| {
+                        FOOTBALL
+                            .iter()
+                            .find(|row| row.0 == i)
+                            .map(|row| row.3.to_owned())
+                    })
+                    .unwrap_or_default();
+            }
+            if url.starts_with("https://") && !url.contains("default-team-logo") {
+                let mut tile = ui.new_child(UiBuilder::new().max_rect(rect));
+                tile.set_clip_rect(clip);
+                self.artwork(&tile, &url, rect);
+            } else {
+                ui.painter().with_clip_rect(clip).circle_stroke(
+                    rect.center(),
+                    6.,
+                    Stroke::new(1_f32, accent.gamma_multiply(0.5)),
+                );
+            }
+        }
         if self.selection.enabled != old {
             if self
                 .filter
@@ -782,7 +956,10 @@ impl App {
             self.games.retain(|g| self.selection.enabled.contains(&g.l));
             self.selection.dirty = true;
             self.save_config();
-        } else if old_order != self.selection.order || old_place != self.selection.location {
+        } else if old_leagues != self.selection.priority_list
+            || old_order != self.selection.order
+            || old_place != self.selection.location
+        {
             self.save_config();
         }
     }
@@ -973,4 +1150,23 @@ mod tests {
         assert_eq!(unpack(&v, None, &HashSet::from([1]))[0].l, 1);
         assert!(unpack(&v, None, &HashSet::from([0])).is_empty());
     }
+}
+
+#[test]
+fn ordering_roundtrip() {
+    let mut sel = Selection::load(&Value::Null);
+    let ids: Vec<_> = sel
+        .priority_list
+        .iter()
+        .copied()
+        .filter(|&i| sport_key(LEAGUES[i].1) == "soccer")
+        .collect();
+    sel.reorder(ids[2], ids[0]);
+    let restored = Selection::load(&json!({"league_order":sel.league_order()}));
+    assert_eq!(sel.priority_list, restored.priority_list);
+    assert_eq!(
+        restored.priority_list.iter().find(|i| ids.contains(i)),
+        Some(&ids[2])
+    );
+    assert!(flag("England").unwrap().ends_with("gb-eng.png"));
 }

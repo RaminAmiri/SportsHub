@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.54.0
+
+Reorder competition rows, show flags and logos and match multiword searches.
+
 ## Version 0.53.0
 
 Responsive sports browser with independent scrolling and remembered countries.
