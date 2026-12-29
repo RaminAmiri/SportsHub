@@ -91,11 +91,11 @@ impl App {
         ui.visuals_mut().widgets.hovered.corner_radius = CornerRadius::same(9);
         ui.visuals_mut().widgets.active.corner_radius = CornerRadius::same(9);
         let before = self.section;
-        let wide = ui.available_width() >= 850. && ui.available_height() > 360.;
+        let wide = ui.available_width() >= 850. && ui.available_height() > 418.;
         let title = |s| SECTIONS.iter().find(|r| r.0 == s).unwrap().1;
         if wide {
             let r = ui.available_rect_before_wrap();
-            let split = r.left() + 209.;
+            let split = r.left() + 222.;
             ui.painter().vline(
                 split,
                 r.y_range(),
@@ -108,27 +108,54 @@ impl App {
                     ui.add_space(7.);
                     ui.heading("Settings");
                 });
-                ui.add_space(16.);
-                let index = SECTIONS
-                    .iter()
-                    .position(|row| row.0 == self.section)
-                    .unwrap_or_default();
-                let offset =
-                    ui.ctx()
-                        .animate_value_with_time(Id::new("settings-rail"), index as f32, 0.18);
-                let origin = ui.next_widget_position() + vec2(0., 44. * offset);
-                ui.painter().rect_filled(
-                    Rect::from_min_size(origin, vec2(nav.width(), 40.)),
-                    11,
-                    self.accent().gamma_multiply(0.12),
-                );
-                ui.painter().rect_filled(
-                    Rect::from_min_size(origin + vec2(1., 10.), vec2(3., 20.)),
-                    2,
-                    self.accent(),
-                );
+                ui.add_space(10.);
+                ui.horizontal(|ui| {
+                    let clear = !self.settings_search.is_empty();
+                    let input = ui.add_sized(
+                        [nav.width() - if clear { 42. } else { 0. }, 34.],
+                        TextEdit::singleline(&mut self.settings_search)
+                            .hint_text("Search settings"),
+                    );
+                    if clear && ui.small_button("×").on_hover_text("Clear search").clicked() {
+                        self.settings_search.clear();
+                    }
+                    if input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        if let Some((id, _, _)) = SECTIONS
+                            .into_iter()
+                            .find(|row| matches_query(row.0, &self.settings_search))
+                        {
+                            self.section = id;
+                        }
+                    }
+                });
+                ui.add_space(10.);
+                let visible: Vec<_> = SECTIONS
+                    .into_iter()
+                    .filter(|row| matches_query(row.0, &self.settings_search))
+                    .collect();
+                if visible.is_empty() {
+                    ui.weak("No matching settings");
+                }
+                if let Some(index) = visible.iter().position(|row| row.0 == self.section) {
+                    let offset = ui.ctx().animate_value_with_time(
+                        Id::new("settings-rail"),
+                        index as f32,
+                        0.18,
+                    );
+                    let origin = ui.next_widget_position() + vec2(0., 44. * offset);
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(origin, vec2(nav.width(), 40.)),
+                        11,
+                        self.accent().gamma_multiply(0.085),
+                    );
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(origin + vec2(1., 10.), vec2(3., 20.)),
+                        2,
+                        self.accent(),
+                    );
+                }
                 ui.spacing_mut().item_spacing.y = 4.;
-                for (id, name, icon) in SECTIONS {
+                for (id, name, icon) in visible {
                     let selected = self.section == id;
                     let (rect, response) =
                         ui.allocate_exact_size(vec2(nav.width(), 40.), Sense::click());
@@ -156,7 +183,7 @@ impl App {
                         rect.left_center() + vec2(22., 0.),
                         Align2::CENTER_CENTER,
                         char::from_u32(icon).unwrap(),
-                        FontId::new(16., FontFamily::Name("Icons".into())),
+                        FontId::new(18., FontFamily::Name("Icons".into())),
                         color,
                     );
                     p.text(
@@ -192,7 +219,7 @@ impl App {
                     }
                 });
                 ui.add_space(15.);
-                self.settings_body(ui);
+                self.transition(ui, before);
             });
         } else {
             ui.horizontal(|ui| {
@@ -208,7 +235,7 @@ impl App {
                     });
             });
             ui.separator();
-            self.settings_body(ui);
+            self.transition(ui, before);
         }
         if self.section != before {
             if before == Section::Iptv && !self.saving_source {
@@ -218,6 +245,26 @@ impl App {
         }
     }
 
+    fn transition(&mut self, ui: &mut Ui, before: Section) {
+        let now = ui.input(|i| i.time);
+        let key = ui.id().with("section-enter");
+        let start = ui.data_mut(|d| {
+            if before != self.section {
+                d.insert_temp(key, now);
+            }
+            d.get_temp::<f64>(key).unwrap_or(now - 1.)
+        });
+        let t = ((now - start) / 0.19).clamp(0., 1.) as f32;
+        let gap = (1. - t).powi(3);
+        if t < 1. {
+            ui.ctx().request_repaint();
+        }
+        let rect = ui.available_rect_before_wrap();
+        let mut page = ui.new_child(UiBuilder::new().max_rect(rect.translate(vec2(9. * gap, 0.))));
+        page.shrink_clip_rect(rect);
+        page.set_opacity(1. - gap * 0.75);
+        self.settings_body(&mut page);
+    }
     fn settings_body(&mut self, ui: &mut Ui) {
         if self.section == Section::Sports {
             self.sport_settings(ui);
@@ -228,88 +275,83 @@ impl App {
             .auto_shrink([false, true])
             .show(ui, |ui| match self.section {
                 Section::General => {
-                    ui.strong("Desktop");
-                    if style::switch(
-                        ui,
-                        &mut self.tray_enabled,
-                        "Show system tray shortcut",
-                        false,
-                    )
-                    .changed()
-                    {
-                        self.save_config();
-                    }
-                    if style::switch(
-                        ui,
-                        &mut self.auto_check,
-                        "Check for releases at startup",
-                        false,
-                    )
-                    .changed()
-                    {
-                        self.save_config();
-                    }
-                    if self.upgrade.starts_with("Version ") {
-                        ui.hyperlink_to(
-                            &self.upgrade,
-                            "https://github.com/RaminAmiri/SportsHub/releases",
+                    let accent = self.accent();
+                    let mut changed = false;
+                    group(ui, "Desktop", accent, |ui| {
+                        changed |= toggle_row(
+                            ui,
+                            "System tray shortcut",
+                            "Show SportsHub in the Windows system tray.",
+                            &mut self.tray_enabled,
                         );
-                    }
-                    divider(ui);
-                    let mut hide = self.hide;
-                    setting_row(
-                        ui,
-                        "Hide scores",
-                        "Keep results hidden on match posters.",
-                        |ui| {
-                            style::switch(ui, &mut hide, "", false);
-                        },
-                    );
-                    if self.hide != hide {
-                        self.hide = hide;
-                        self.save_config();
-                    }
-                    divider(ui);
-                    let busy = self.busy || self.loading;
-                    let status = if busy {
-                        "Updating…".to_owned()
-                    } else {
-                        self.status.clone()
-                    };
-                    setting_row(ui, "Scores & TV guide", &status, |ui| {
-                        if ui
-                            .add_enabled(
-                                !busy,
-                                Button::new("Refresh")
-                                    .min_size(vec2(116., ui.spacing().interact_size.y)),
-                            )
-                            .clicked()
-                        {
-                            self.selection.dirty = false;
-                            self.refresh();
-                            self.sources();
+                        ui.separator();
+                        changed |= toggle_row(
+                            ui,
+                            "Check for updates at startup",
+                            "Look for new releases when SportsHub opens.",
+                            &mut self.auto_check,
+                        );
+                        if self.upgrade.starts_with("Version ") {
+                            ui.hyperlink_to(
+                                &self.upgrade,
+                                "https://github.com/RaminAmiri/SportsHub/releases",
+                            );
                         }
                     });
-                    if self.source.configured() {
-                        ui.weak(&self.guide_status);
+                    group(ui, "Matches", accent, |ui| {
+                        changed |= toggle_row(
+                            ui,
+                            "Hide scores",
+                            "Keep results hidden on match posters.",
+                            &mut self.hide,
+                        );
+                    });
+                    if changed {
+                        self.save_config();
                     }
-                    divider(ui);
-                    let usage = format!("{:.1} MB at last scan", self.cache_size as f64 / 1048576.);
-                    setting_row(ui, "Sports cache", &usage, |ui| {
-                        if ui
-                            .add_sized(
-                                [116., ui.spacing().interact_size.y],
-                                Button::new("Clear cache"),
-                            )
-                            .clicked()
-                        {
-                            let tx = self.tx.clone();
-                            self.logos.clear();
-                            self.logo_use.clear();
-                            thread::spawn(move || {
-                                let _ = tx.send(Msg::CacheSize(storage::trim(&dir(), 0)));
-                            });
-                        }
+                    group(ui, "Data & storage", accent, |ui| {
+                        let busy = self.busy || self.loading;
+                        let status = if busy {
+                            "Updating…".to_owned()
+                        } else if self.source.configured() {
+                            format!("{}  ·  {}", self.status, self.guide_status)
+                        } else {
+                            self.status.clone()
+                        };
+                        setting_row(ui, "Scores & TV guide", &status, |ui| {
+                            let success = self.status.starts_with("Updated")
+                                && (!self.source.configured()
+                                    || self.guide_status.starts_with("Last sync"));
+                            if action(ui, "Refresh", busy, success) {
+                                self.selection.dirty = false;
+                                self.refresh();
+                                self.sources();
+                            }
+                        });
+                        ui.separator();
+                        let mb = self.cache_size as f32 / 1048576.;
+                        let usage = if self.clearing {
+                            "Clearing…".into()
+                        } else {
+                            format!("{mb:.1} MB  ·  128 MB cleanup threshold")
+                        };
+                        setting_row(ui, "Sports cache", &usage, |ui| {
+                            if action(ui, "Clear cache", self.clearing, self.cache_size == 0) {
+                                self.clearing = true;
+                                let tx = self.tx.clone();
+                                self.logos.clear();
+                                self.logo_use.clear();
+                                thread::spawn(move || {
+                                    let _ = tx.send(Msg::CacheCleared(storage::trim(&dir(), 0)));
+                                });
+                            }
+                        });
+                        let fraction = ui.ctx().animate_value_with_time(
+                            ui.id().with("cache-fill"),
+                            (mb / 128.).min(1.),
+                            0.25,
+                        );
+                        ui.add(ProgressBar::new(fraction).fill(accent).desired_height(5.));
                     });
                 }
                 Section::Playback => {
@@ -566,6 +608,76 @@ fn divider(ui: &mut Ui) {
     ui.add_space(9.);
 }
 
+fn matches_query(id: Section, query: &str) -> bool {
+    let words=match id{
+        Section::General=>"general desktop tray system startup updates scores matches hide refresh cache storage data",
+        Section::Sports=>"sports leagues competitions countries order football",
+        Section::Playback=>"playback shortcuts keyboard keys hardware decoding live buffer volume skip controls player fullscreen",
+        Section::Iptv=>"iptv guide epg xmltv xtream codes playlist m3u channels account refresh password stream format",
+        Section::Appearance=>"appearance colour color theme ambient motion lighting saturation brightness oled background",
+        Section::About=>"about version updates releases licenses developer",
+    };
+    query
+        .to_lowercase()
+        .split_whitespace()
+        .all(|q| words.contains(q))
+}
+#[test]
+fn settings_search_terms() {
+    assert!(matches_query(Section::Playback, "LIVE buffer"));
+    assert!(matches_query(Section::Iptv, "  guide M3U "));
+    assert!(!matches_query(Section::Sports, "guide M3U"));
+    assert!(SECTIONS.iter().all(|(id, _, _)| matches_query(*id, "")));
+}
+fn action(ui: &mut Ui, label: &str, busy: bool, success: bool) -> bool {
+    let key = ui.id().with(label);
+    let now = ui.input(|i| i.time);
+    if busy {
+        ui.spinner();
+        return false;
+    }
+    let done = ui.data_mut(|d| {
+        if d.remove_temp::<bool>(key) == Some(true) && success {
+            d.insert_temp(key.with("done"), now);
+        }
+        d.get_temp::<f64>(key.with("done"))
+            .is_some_and(|t| now - t < 1.2)
+    });
+    if done && success {
+        ui.ctx().request_repaint_after(Duration::from_millis(100));
+        ui.colored_label(ui.visuals().hyperlink_color, "✓ Done");
+        return false;
+    }
+    if ui.add_sized([116., 36.], Button::new(label)).clicked() {
+        ui.data_mut(|d| d.insert_temp(key, true));
+        return true;
+    }
+    false
+}
+fn group(ui: &mut Ui, name: &str, accent: Color32, body: impl FnOnce(&mut Ui)) {
+    ui.label(RichText::new(name).size(15.).strong().color(accent));
+    Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(55, 60, 70, 72))
+        .stroke(Stroke::new(1_f32, Color32::from_black_alpha(30)))
+        .corner_radius(14)
+        .inner_margin(Margin::symmetric(
+            if ui.available_width() < 450. { 10 } else { 18 },
+            14,
+        ))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 10.;
+            body(ui);
+        });
+    ui.add_space(12.);
+}
+fn toggle_row(ui: &mut Ui, name: &str, detail: &str, value: &mut bool) -> bool {
+    let before = *value;
+    setting_row(ui, name, detail, |ui| {
+        style::switch(ui, value, "", false);
+    });
+    before != *value
+}
 fn setting_row(ui: &mut Ui, title: &str, detail: &str, control: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         let width = ui.available_width() - 136.;
@@ -574,7 +686,7 @@ fn setting_row(ui: &mut Ui, title: &str, detail: &str, control: impl FnOnce(&mut
             ui.spacing_mut().item_spacing.y = 4.;
             ui.label(RichText::new(title).size(16.).strong());
             if !detail.is_empty() {
-                ui.weak(detail);
+                ui.colored_label(Color32::from_gray(186), detail);
             }
         });
         ui.with_layout(Layout::right_to_left(Align::Center), control);

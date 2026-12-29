@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.57.0
+
+Search settings, adjust desktop and match preferences, and see cache usage and refresh progress in General.
+
 ## Version 0.56.0
 
 Drag competitions with live row previews and enjoy smoother tabs and switches.

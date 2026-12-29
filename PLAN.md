@@ -5,8 +5,13 @@
 - [x] 0.52.0 — IPTV and guide
 - [x] 0.53.0 — Sports navigation
 - [x] 0.54.0 — League ordering and search
-- [x] 0.56.0 — Competition dragging and animated controls
 - [x] 0.55.0 — Responsive polish
+- [x] 0.56.0 — Competition dragging and animated controls
+- [x] 0.57.0 — General, settings navigation and motion
+- [ ] 0.58.0 — Appearance and live previews
+- [ ] 0.59.0 — Playback and shortcut editor
+- [ ] 0.60.0 — About and updates
+- [ ] 0.61.0 — Streaming reliability and performance
 
 ## Previous releases
 

@@ -151,6 +151,7 @@ enum Msg {
     Cached(Source, Vec<Channel>, Vec<Station>),
     Upgrade(String),
     CacheSize(u64),
+    CacheCleared(u64),
     Scores(u64, Vec<Game>),
     Done(u64, usize),
 
@@ -227,6 +228,8 @@ struct App {
     browser: channels::Browser,
     hide: bool,
     section: Section,
+    settings_search: String,
+    clearing: bool,
     window_size: Option<[f32; 2]>,
     position: Option<[i32; 2]>,
     restore_position: bool,
@@ -373,6 +376,8 @@ impl App {
             browser: Default::default(),
             hide: p["hide"].as_bool().unwrap_or(false),
             section: Section::General,
+            settings_search: String::new(),
+            clearing: false,
             window_size: None,
             position: serde_json::from_value(
                 read_json(dir().join("window.json"))["position"].clone(),
@@ -496,6 +501,10 @@ impl App {
             app.page = Page::Watch;
             app.filter = Some(l);
             app.date = d;
+        }
+        #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--general-test") {
+            app.page = Page::Settings;
         }
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--iptv-test") {
@@ -814,6 +823,10 @@ impl App {
                     }
                 }
                 Msg::CacheSize(bytes) => self.cache_size = bytes,
+                Msg::CacheCleared(bytes) => {
+                    self.cache_size = bytes;
+                    self.clearing = false;
+                }
                 Msg::Upgrade(label) => self.upgrade = label,
                 Msg::Cached(src, channels, index) => {
                     if src == self.source && self.channels.is_empty() {
