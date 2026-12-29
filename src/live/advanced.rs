@@ -125,11 +125,12 @@ impl App {
         {
             return;
         }
+        let bindings = self.shortcuts_map.map(|n| settings::KEYS[n]);
         let key = |k| ctx.input(|i| i.modifiers.is_none() && i.key_pressed(k));
-        if key(Key::P) {
+        if key(bindings[3]) {
             self.toggle_pip(ctx)
         }
-        if key(Key::M) {
+        if key(bindings[1]) {
             if let Some(p) = self.player.as_ref() {
                 p.send(&["cycle", "mute"]);
             }
@@ -137,7 +138,7 @@ impl App {
         if self.live.tools.pip {
             return;
         }
-        if key(Key::F) {
+        if key(bindings[2]) {
             self.live.fullscreen = !self.live.fullscreen;
             ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.live.fullscreen));
         }
@@ -151,7 +152,7 @@ impl App {
                 p.send(&["set", "mute", "no"]);
                 self.live.volume_hint = Some((ctx.input(|i| i.time), vol));
             }
-            if key(Key::Space) {
+            if key(bindings[0]) {
                 p.send(&["cycle", "pause"]);
             }
             if key(Key::ArrowLeft) || key(Key::ArrowRight) {
@@ -160,7 +161,7 @@ impl App {
                     p.seek(now + if key(Key::ArrowLeft) { -step } else { step });
                 }
             }
-            if key(Key::L) {
+            if key(bindings[4]) {
                 go_live(p)
             }
         }
@@ -198,7 +199,7 @@ impl App {
                     }
                     close =
                         sub.input(|i| i.viewport().close_requested() || i.key_pressed(Key::Escape));
-                    style::resize(sub);
+                    style::video_resize(sub);
                     CentralPanel::default()
                         .frame(Frame::NONE.fill(Color32::BLACK))
                         .show(sub, |ui| {
@@ -215,9 +216,15 @@ impl App {
                             if drag.double_clicked() {
                                 close = true;
                             }
-                            if sub.pointer_hover_pos().is_some() {
+                            let fade = sub.animate_bool_with_time(
+                                Id::new("pip-dock"),
+                                sub.pointer_hover_pos().is_some(),
+                                0.16,
+                            );
+                            if fade > 0. {
+                                ui.multiply_opacity(fade);
                                 let dock = Rect::from_center_size(
-                                    r.center_bottom() - vec2(0., 30.),
+                                    r.center_bottom() - vec2(0., 24. + 6. * fade),
                                     vec2(155., 40.),
                                 );
                                 ui.painter()

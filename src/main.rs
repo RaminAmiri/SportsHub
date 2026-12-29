@@ -3,6 +3,8 @@ mod provider;
 use provider::Source;
 mod data;
 mod settings;
+#[cfg(windows)]
+mod tray;
 use settings::Section;
 mod player;
 mod poster;
@@ -233,6 +235,10 @@ struct App {
     guide_tick: Instant,
     sync_failures: u32,
     guide_status: String,
+    tray_enabled: bool,
+    tray_active: bool,
+    auto_check: bool,
+    shortcuts_map: [usize; 5],
     upgrade: String,
     cache_size: u64,
     generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -378,6 +384,10 @@ impl App {
             guide_tick: Instant::now(),
             sync_failures: 0,
             guide_status: String::new(),
+            tray_enabled: p["tray"].as_bool().unwrap_or(false),
+            tray_active: false,
+            auto_check: p["auto_check"].as_bool().unwrap_or(false),
+            shortcuts_map: settings::load_keys(&p["keys"]),
             upgrade: String::new(),
             cache_size: 0,
             generation: Default::default(),
@@ -503,12 +513,18 @@ impl App {
             app.channels = channels::demo();
             app.show_channels = true;
         }
+        if app.auto_check && !app.diagnostics {
+            let tx = app.tx.clone();
+            thread::spawn(move || {
+                let _ = tx.send(Msg::Upgrade(storage::check_release()));
+            });
+        }
         app.request_scores(false);
         app.sources();
         app
     }
     fn save_config(&mut self) {
-        let mut v = json!({"stream_pref":self.pref.saved(),"hud_ms":self.playback.hud_ms,"skip_secs":self.playback.skip_secs,"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"ambient":self.ambient.saved(),"hide":self.hide,"teams":self.fav,"pins":self.pins});
+        let mut v = json!({"keys":self.shortcuts_map,"tray":self.tray_enabled,"auto_check":self.auto_check,"stream_pref":self.pref.saved(),"hud_ms":self.playback.hud_ms,"skip_secs":self.playback.skip_secs,"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"ambient":self.ambient.saved(),"hide":self.hide,"teams":self.fav,"pins":self.pins});
         if !dir().join("sources.bin").exists() && self.source.configured() {
             let old = read_json(dir().join("preferences.json"));
             if old["playlist"].is_string() {
@@ -1767,6 +1783,12 @@ fn update_window(ctx: &Context, frame: &eframe::Frame, app: &mut App) {
         return;
     };
     let hwnd = win.hwnd.get();
+    if app.tray_active != app.tray_enabled {
+        app.tray_active = tray::update(hwnd, app.tray_enabled);
+        if !app.tray_active {
+            app.tray_enabled = false;
+        }
+    }
     let diameter = ctx.input(|i| {
         let v = i.viewport();
         if v.maximized == Some(true) || v.fullscreen == Some(true) {

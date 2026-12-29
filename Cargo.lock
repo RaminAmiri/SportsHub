@@ -2011,7 +2011,7 @@ dependencies = [
 
 [[package]]
 name = "sportshub"
-version = "0.50.0"
+version = "0.51.0"
 dependencies = [
  "chrono",
  "eframe",
@@ -2024,6 +2024,7 @@ dependencies = [
  "serde_json",
  "ureq",
  "url",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

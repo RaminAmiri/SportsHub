@@ -6,7 +6,7 @@
 - [x] 0.48.0 — Interface polish
 - [x] 0.49.0 — Stream preferences
 - [x] 0.50.0 — Performance
-- [ ] 0.51.0 — Desktop experience
+- [x] 0.51.0 — Desktop experience
 
 ## Desktop polish
 

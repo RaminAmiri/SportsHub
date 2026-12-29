@@ -206,6 +206,34 @@ impl App {
             .auto_shrink([false, true])
             .show(ui, |ui| match self.section {
                 Section::General => {
+                    ui.strong("Desktop");
+                    if style::switch(
+                        ui,
+                        &mut self.tray_enabled,
+                        "Show system tray shortcut",
+                        false,
+                    )
+                    .changed()
+                    {
+                        self.save_config();
+                    }
+                    if style::switch(
+                        ui,
+                        &mut self.auto_check,
+                        "Check for releases at startup",
+                        false,
+                    )
+                    .changed()
+                    {
+                        self.save_config();
+                    }
+                    if self.upgrade.starts_with("Version ") {
+                        ui.hyperlink_to(
+                            &self.upgrade,
+                            "https://github.com/RaminAmiri/SportsHub/releases",
+                        );
+                    }
+                    divider(ui);
                     let mut hide = self.hide;
                     setting_row(
                         ui,
@@ -391,30 +419,49 @@ impl App {
                     }
                     divider(ui);
                     ui.strong("Keyboard shortcuts");
-                    Grid::new("player-shortcuts")
-                        .spacing([32., 10.])
-                        .show(ui, |ui| {
-                            for (key, action) in [
-                                ("Space", "Play / pause"),
-                                ("M", "Mute"),
-                                ("↑   ↓", "Volume ±5%"),
-                                ("F", "Fullscreen"),
-                                ("P", "Picture in picture"),
-                                ("←   →", "Seek"),
-                                ("L", "Go live"),
-                            ] {
-                                Frame::NONE
-                                    .fill(self.accent().gamma_multiply(0.11))
-                                    .corner_radius(6)
-                                    .inner_margin(Margin::symmetric(9, 4))
-                                    .show(ui, |ui| {
-                                        ui.set_min_width(52.);
-                                        ui.colored_label(self.accent(), key);
-                                    });
-                                ui.label(action);
-                                ui.end_row();
-                            }
+                    let before = self.shortcuts_map;
+                    for (i, label) in [
+                        "Play / pause",
+                        "Mute",
+                        "Fullscreen",
+                        "Picture in picture",
+                        "Go live",
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        field_row(ui, label, |ui| {
+                            ComboBox::from_id_salt(("keys", i))
+                                .width(FIELD_WIDTH)
+                                .selected_text(KEYS[self.shortcuts_map[i]].name())
+                                .show_ui(ui, |ui| {
+                                    for (n, key) in KEYS.iter().enumerate() {
+                                        if ui
+                                            .selectable_label(
+                                                self.shortcuts_map[i] == n,
+                                                key.name(),
+                                            )
+                                            .clicked()
+                                        {
+                                            if let Some(other) =
+                                                self.shortcuts_map.iter().position(|v| *v == n)
+                                            {
+                                                self.shortcuts_map.swap(i, other);
+                                            } else {
+                                                self.shortcuts_map[i] = n;
+                                            }
+                                        }
+                                    }
+                                });
                         });
+                    }
+                    ui.weak("← →  Seek      ↑ ↓  Volume      Esc  Exit fullscreen");
+                    if ui.small_button("Reset shortcuts").clicked() {
+                        self.shortcuts_map = DEFAULT_KEYS;
+                    }
+                    if before != self.shortcuts_map {
+                        self.save_config();
+                    }
                 }
                 Section::Iptv => self.iptv_settings(ui),
                 Section::Appearance => {
@@ -838,4 +885,37 @@ fn preferences_break_ties() {
     assert!(prefs.score(&a) < prefs.score(&b));
     prefs.language = "fr".into();
     assert!(prefs.score(&a) > prefs.score(&b));
+}
+
+pub(super) const KEYS: [Key; 13] = [
+    Key::Space,
+    Key::M,
+    Key::F,
+    Key::P,
+    Key::L,
+    Key::K,
+    Key::J,
+    Key::H,
+    Key::V,
+    Key::B,
+    Key::T,
+    Key::S,
+    Key::G,
+];
+const DEFAULT_KEYS: [usize; 5] = [0, 1, 2, 3, 4];
+pub(super) fn load_keys(v: &Value) -> [usize; 5] {
+    serde_json::from_value::<[usize; 5]>(v.clone())
+        .ok()
+        .filter(|a| {
+            a.iter()
+                .enumerate()
+                .all(|(i, k)| *k < KEYS.len() && !a[..i].contains(k))
+        })
+        .unwrap_or(DEFAULT_KEYS)
+}
+#[test]
+fn reject_bad_bindings() {
+    assert_eq!(load_keys(&json!([0, 0, 2, 3, 4])), DEFAULT_KEYS);
+    assert_eq!(load_keys(&json!([99, 1, 2, 3, 4])), DEFAULT_KEYS);
+    assert_eq!(load_keys(&json!([5, 4, 3, 2, 1])), [5, 4, 3, 2, 1]);
 }

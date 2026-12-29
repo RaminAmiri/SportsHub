@@ -4,13 +4,25 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.51.0
+
+Custom shortcuts, smoother picture in picture, optional tray shortcut and release checks.
+
 ## Version 0.50.0
 
 Show cached fixtures earlier, bound schedule memory and reduce background work.
 
+## Version 0.51.0
+
+Custom shortcuts, smoother picture in picture, optional tray shortcut and release checks.
+
 ## Version 0.50.0
 
 Show cached fixtures earlier, bound schedule memory and reduce background work.
+
+## Version 0.51.0
+
+Custom shortcuts, smoother picture in picture, optional tray shortcut and release checks.
 
 ## Version 0.50.0
 
@@ -20,13 +32,25 @@ Show cached fixtures earlier, bound schedule memory and reduce background work.
 
 Rank matching streams by preferred broadcaster, language tags and picture quality.
 
+## Version 0.51.0
+
+Custom shortcuts, smoother picture in picture, optional tray shortcut and release checks.
+
 ## Version 0.50.0
 
 Show cached fixtures earlier, bound schedule memory and reduce background work.
 
+## Version 0.51.0
+
+Custom shortcuts, smoother picture in picture, optional tray shortcut and release checks.
+
 ## Version 0.50.0
 
 Show cached fixtures earlier, bound schedule memory and reduce background work.
+
+## Version 0.51.0
+
+Custom shortcuts, smoother picture in picture, optional tray shortcut and release checks.
 
 ## Version 0.50.0
 

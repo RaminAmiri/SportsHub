@@ -379,7 +379,7 @@ impl App {
         } else if button(
             &mut bar,
             if self.paused { Icon::Play } else { Icon::Pause },
-            "Play / Pause   Space",
+            "Play / Pause",
             side,
         ) {
             if let Some(p) = &self.player {
@@ -391,7 +391,7 @@ impl App {
             if button(
                 &mut bar,
                 if mute { Icon::Mute } else { Icon::Sound },
-                "Mute   M",
+                "Mute",
                 side,
             ) {
                 p.send(&["cycle", "mute"]);
@@ -478,13 +478,13 @@ impl App {
             }
         }
         bar.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if button(ui, Icon::Full, "Fullscreen   F", side) {
+            if button(ui, Icon::Full, "Fullscreen", side) {
                 self.display_mode(&ctx, !self.live.fullscreen)
             }
             if button(ui, Icon::Options, "Playback controls", side) {
                 self.live.tools.controls = !self.live.tools.controls;
             }
-            if button(ui, Icon::Pip, "Picture in picture   P", side) {
+            if button(ui, Icon::Pip, "Picture in picture", side) {
                 self.toggle_pip(&ctx)
             }
         });
