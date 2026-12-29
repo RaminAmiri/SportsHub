@@ -18,6 +18,17 @@ const SECTIONS: [(Section, &str, u32); 6] = [
     (Section::About, "About", 0xe946),
 ];
 
+const RELEASES:&[(&str,&str)]=&[
+    ("0.60.0","View release notes, check for updates and copy diagnostic information without sharing account details."),
+    ("0.59.0","Remap keyboard shortcuts and customize the live buffer."),
+    ("0.58.0","Preview themes and personalize motion, card size and colours."),
+    ("0.57.0","Grouped desktop, match and storage preferences."),
+    ("0.56.0","Animated competition ordering and switches."),
+];
+#[test]
+fn current_release_first() {
+    assert_eq!(RELEASES[0].0, env!("CARGO_PKG_VERSION"));
+}
 const HIDE: [(u64, &str); 5] = [
     (1500, "1.5 seconds"),
     (2800, "2.8 seconds"),
@@ -513,6 +524,106 @@ impl App {
             }
         });
     }
+    fn about(&mut self, ui: &mut Ui) {
+        let accent = self.accent();
+        let version = env!("CARGO_PKG_VERSION");
+        ui.vertical_centered(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(96.), Sense::hover());
+            let pulse = if self.ambient.duration(1.) > 0.1 && ui.input(|i| i.focused) {
+                ui.ctx().request_repaint_after(Duration::from_millis(66));
+                ui.input(|i| (i.time * 1.5).sin() as f32)
+            } else {
+                0.
+            };
+            for i in 0..12 {
+                ui.painter().circle_filled(
+                    r.center(),
+                    36. + i as f32 * 1.6 + pulse * 3.,
+                    accent.gamma_multiply(0.009),
+                );
+            }
+            style::logo(ui, r.shrink(10.));
+            ui.label(RichText::new("SportsHub").size(26.).strong());
+            ui.label(format!("Version {version}"));
+            ui.hyperlink_to("© 2026 @Ramiirio", "https://x.com/Ramiirio");
+        });
+        ui.add_space(14.);
+        group(ui, "Software update", accent, |ui| {
+            let busy = self.upgrade == "Checking releases…";
+            let status = if self.upgrade.is_empty() {
+                "Check GitHub for a newer release."
+            } else {
+                &self.upgrade
+            };
+            let mut check = false;
+            ui.horizontal_wrapped(|ui| {
+                if busy {
+                    ui.spinner();
+                } else {
+                    check = ui.button("Check for updates").clicked();
+                }
+                if let Some(time) = &self.last_check {
+                    ui.weak(format!("Last checked at {time}"));
+                }
+            });
+            ui.label(status);
+            if check {
+                self.upgrade = "Checking releases…".into();
+                let tx = self.tx.clone();
+                let ctx = ui.ctx().clone();
+                thread::spawn(move || {
+                    let _ = tx.send(Msg::Upgrade(storage::check_release()));
+                    ctx.request_repaint();
+                });
+            }
+        });
+        group(ui, "What’s new", accent, |ui| {
+            ui.label(RELEASES[0].1);
+            ui.collapsing("Earlier versions", |ui| {
+                for (tag, note) in &RELEASES[1..] {
+                    ui.strong(*tag);
+                    ui.label(*note);
+                }
+            });
+            ui.hyperlink_to(
+                "GitHub releases",
+                "https://github.com/RaminAmiri/SportsHub/releases",
+            );
+        });
+        group(ui, "Support & licenses", accent, |ui| {
+            let id = ui.id().with("copied");
+            let now = ui.input(|i| i.time);
+            if ui.button("Copy diagnostic information").clicked() {
+                ui.ctx().copy_text(format!(
+                    "SportsHub {version} · {} {} · Hardware decoding {} · Buffer {} s",
+                    std::env::consts::OS,
+                    std::env::consts::ARCH,
+                    self.hardware,
+                    self.buffer_seconds
+                ));
+                ui.data_mut(|d| d.insert_temp(id, now));
+                ui.ctx().request_repaint_after(Duration::from_secs(2));
+            }
+            if ui
+                .data(|d| d.get_temp::<f64>(id))
+                .is_some_and(|t| now - t < 2.)
+            {
+                ui.colored_label(accent, "Copied · no account or stream details");
+            }
+            ui.collapsing("Third-party software", |ui| {
+                ui.hyperlink_to("mpv player", "https://github.com/mpv-player/mpv");
+                ui.hyperlink_to("egui interface", "https://github.com/emilk/egui");
+                for (name, license) in [
+                    ("Inter", include_str!("../assets/fonts/inter-OFL.txt")),
+                    ("Barlow", include_str!("../assets/fonts/barlow-OFL.txt")),
+                ] {
+                    ui.collapsing(name, |ui| {
+                        ui.label(license);
+                    });
+                }
+            });
+        });
+    }
     fn settings_body(&mut self, ui: &mut Ui) {
         if self.section == Section::Sports {
             self.sport_settings(ui);
@@ -629,36 +740,7 @@ impl App {
                 Section::Appearance => {
                     self.appearance(ui);
                 }
-                Section::About => {
-                    ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(Vec2::splat(56.), Sense::hover());
-                        style::logo(ui, r);
-                        ui.vertical(|ui| {
-                            ui.heading("SportsHub");
-                            ui.weak(format!("Version {}", env!("CARGO_PKG_VERSION")));
-                        });
-                    });
-                    ui.hyperlink_to("© 2026 @Ramiirio", "https://x.com/Ramiirio");
-                    ui.collapsing("Font licenses", |ui| {
-                        ui.label(include_str!("../assets/fonts/inter-OFL.txt"));
-                        ui.label(include_str!("../assets/fonts/barlow-OFL.txt"));
-                    });
-                    divider(ui);
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.button("Check for updates").clicked() {
-                            self.upgrade = "Checking releases…".into();
-                            let tx = self.tx.clone();
-                            thread::spawn(move || {
-                                let _ = tx.send(Msg::Upgrade(storage::check_release()));
-                            });
-                        }
-                        ui.hyperlink_to(
-                            "Releases",
-                            "https://github.com/RaminAmiri/SportsHub/releases",
-                        );
-                    });
-                    ui.label(&self.upgrade);
-                }
+                Section::About => self.about(ui),
                 Section::Sports => unreachable!(),
             });
     }

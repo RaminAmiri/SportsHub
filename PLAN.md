@@ -10,7 +10,7 @@
 - [x] 0.57.0 — General, settings navigation and motion
 - [x] 0.58.0 — Appearance and live previews
 - [x] 0.59.0 — Playback and shortcut editor
-- [ ] 0.60.0 — About and updates
+- [x] 0.60.0 — About and updates
 - [ ] 0.61.0 — Streaming reliability and performance
 
 ## Previous releases

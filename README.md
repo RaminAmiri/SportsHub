@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.60.0
+
+About page, release history, update progress and privacy-safe build details.
+
 ## Version 0.59.0
 
 Playback controls, buffer presets and keyboard remapping with explicit conflict handling. Removed sidebar search.

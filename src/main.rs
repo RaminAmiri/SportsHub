@@ -255,6 +255,7 @@ struct App {
     auto_check: bool,
     shortcuts_map: [usize; 5],
     upgrade: String,
+    last_check: Option<String>,
     cache_size: u64,
     generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     leagues: HashMap<usize, String>,
@@ -412,6 +413,7 @@ impl App {
             auto_check: p["auto_check"].as_bool().unwrap_or(false),
             shortcuts_map: settings::load_keys(&p["keys"]),
             upgrade: String::new(),
+            last_check: None,
             cache_size: 0,
             generation: Default::default(),
             leagues: FOOTBALL
@@ -429,6 +431,9 @@ impl App {
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--settings") {
             app.page = Page::Settings;
+            if std::env::args().any(|a| a == "--about-test") {
+                app.section = Section::About;
+            }
             if std::env::args().any(|a| a == "--appearance-test") {
                 app.section = Section::Appearance;
             }
@@ -541,6 +546,7 @@ impl App {
             app.show_channels = true;
         }
         if app.auto_check && !app.diagnostics {
+            app.upgrade = "Checking releases…".into();
             let tx = app.tx.clone();
             thread::spawn(move || {
                 let _ = tx.send(Msg::Upgrade(storage::check_release()));
@@ -827,7 +833,10 @@ impl App {
                     self.cache_size = bytes;
                     self.clearing = false;
                 }
-                Msg::Upgrade(label) => self.upgrade = label,
+                Msg::Upgrade(label) => {
+                    self.upgrade = label;
+                    self.last_check = Some(Local::now().format("%H:%M").to_string());
+                }
                 Msg::Cached(src, channels, index) => {
                     if src == self.source && self.channels.is_empty() {
                         self.fights = fights(&channels);
