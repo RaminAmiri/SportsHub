@@ -1028,11 +1028,6 @@ impl App {
             ),
             StrokeKind::Inside,
         );
-        p.hline(
-            r.left() + 17. ..=r.right() - 17.,
-            r.top() + 1.4,
-            Stroke::new(1_f32, Color32::from_white_alpha(9 + (hover * 19.) as u8)),
-        );
         let x = r.center().x;
         let y = r.top();
         let text = |pos: Pos2, align: Align2, s: &str, size: f32, width: f32, color: Color32| {
@@ -1806,7 +1801,13 @@ impl eframe::App for App {
             ctx.set_zoom_factor(zoom);
         }
         self.configure(ctx);
-        style::resize(ctx);
+        if self.playing.is_empty() || self.live.in_pip() {
+            style::resize(ctx);
+        } else {
+            self.live.fullscreen =
+                ctx.input(|i| i.viewport().fullscreen.unwrap_or(self.live.fullscreen));
+            style::video_resize(ctx);
+        }
         self.poll(ctx);
         #[cfg(debug_assertions)]
         if self.playing.is_empty() && std::env::args().any(|a| a == "--intro-test") {
@@ -1885,9 +1886,6 @@ impl eframe::App for App {
                 },
             );
         }
-        if !cinema {
-            self.window_strip(ctx);
-        }
         if self.start.elapsed().as_millis() < 320
             || (self.games.is_empty() && self.busy && self.start.elapsed().as_millis() < 850)
         {
@@ -1918,6 +1916,14 @@ impl eframe::App for App {
             });
             ctx.request_repaint();
             return;
+        }
+        if !cinema {
+            self.window_strip(ctx);
+            if ctx.input(|i| i.viewport().fullscreen == Some(true) && i.key_pressed(Key::Escape))
+                && !ctx.memory(|m| m.any_popup_open())
+            {
+                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+            }
         }
         self.advanced(ctx);
         CentralPanel::default()

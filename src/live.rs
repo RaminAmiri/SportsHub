@@ -8,6 +8,9 @@ pub(super) struct Live {
     queue: Vec<Channel>,
     index: usize,
     retries: u8,
+    healthy_since: Option<Instant>,
+    failed_load: bool,
+    pending_width: Option<(usize, Instant)>,
     progress: Option<f64>,
     texture: Option<TextureHandle>,
     teams: Option<std::sync::Arc<[Team; 2]>>,
@@ -100,7 +103,9 @@ impl App {
         self.live.progress = None;
         self.started = Instant::now();
         self.paused = false;
-        self.live.exhausted = !p.send(&["loadfile", &c.url, "replace"]);
+        self.live.exhausted = false;
+        self.live.healthy_since = None;
+        self.live.failed_load = !p.send(&["loadfile", &c.url, "replace"]);
         p.send(&["set", "pause", "no"]);
     }
     pub(super) fn stop_video(&mut self) {
@@ -142,8 +147,31 @@ impl App {
             self.started = Instant::now();
             self.live.progress = pos;
         }
+        if self.paused || unchanged && self.started.elapsed().as_secs() > 2 {
+            self.live.healthy_since = None;
+        } else if !unchanged
+            && pos.is_some()
+            && self
+                .live
+                .healthy_since
+                .get_or_insert_with(Instant::now)
+                .elapsed()
+                .as_secs()
+                >= 30
+        {
+            self.live.retries = 0;
+        }
         let elapsed = self.started.elapsed().as_secs();
-        if (elapsed >= 2 && p.flag("idle-active") == Some(true)) || elapsed >= 15 {
+        let timeout = if self.live.progress.is_none() && self.live.index + 1 < self.live.queue.len()
+        {
+            9
+        } else {
+            15
+        };
+        if self.live.failed_load
+            || (!self.paused
+                && ((elapsed >= 2 && p.flag("idle-active") == Some(true)) || elapsed >= timeout))
+        {
             if self.live.recover() {
                 self.tune()
             } else {
@@ -163,6 +191,29 @@ impl App {
             768
         } else {
             frame_width(ctx.screen_rect().size() * ctx.pixels_per_point())
+        };
+        // Scale the last stable texture while dragging. Reallocate once the size settles.
+        let width = if let Some(t) = &self.live.texture {
+            let old = t.size()[0];
+            if width == old {
+                self.live.pending_width = None;
+                old
+            } else {
+                if self.live.pending_width.map(|v| v.0) != Some(width) {
+                    self.live.pending_width = Some((width, Instant::now()));
+                }
+                if self
+                    .live
+                    .pending_width
+                    .is_some_and(|v| v.1.elapsed().as_millis() >= 140)
+                {
+                    width
+                } else {
+                    old
+                }
+            }
+        } else {
+            width
         };
         if (self.paused || unchanged && pos.is_some())
             && self

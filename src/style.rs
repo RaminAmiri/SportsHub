@@ -321,3 +321,100 @@ fn switch_travel() {
     assert!((spring(1.) - 1.).abs() < 0.001);
     assert!(spring(0.12) < 0. && spring(0.88) > 1.);
 }
+
+// Native Windows modal sizing can block the event loop that presents video.
+// Resize from the original screen-space rectangle, keeping the opposite edge fixed.
+#[derive(Clone, Copy)]
+struct DragSize {
+    start: Rect,
+    pointer: Pos2,
+    edge: Vec2,
+}
+impl DragSize {
+    fn bounds(self, point: Pos2) -> Rect {
+        let delta = point - self.pointer;
+        let mut r = self.start;
+        for (axis, min) in [320., 260.].into_iter().enumerate() {
+            if self.edge[axis] < 0. {
+                r.min[axis] = (r.min[axis] + delta[axis]).min(r.max[axis] - min);
+            }
+            if self.edge[axis] > 0. {
+                r.max[axis] = (r.max[axis] + delta[axis]).max(r.min[axis] + min);
+            }
+        }
+        r
+    }
+}
+pub fn video_resize(ctx: &Context) {
+    let id = Id::new("video-resize");
+    let zoom = ctx.zoom_factor();
+    let Some(win) = ctx.input(|i| {
+        i.viewport().outer_rect.filter(|_| {
+            i.viewport().fullscreen != Some(true) && i.viewport().maximized != Some(true)
+        })
+    }) else {
+        return;
+    };
+    if !ctx.input(|i| i.pointer.primary_down()) {
+        ctx.data_mut(|d| d.remove::<DragSize>(id));
+    }
+    let Some(pos) = ctx.pointer_latest_pos() else {
+        return;
+    };
+    let point = (win.min + pos.to_vec2()) * zoom;
+    let drag = ctx.data(|d| d.get_temp::<DragSize>(id));
+    let side = |x: f32, max: f32| {
+        if x < 7. {
+            -1.
+        } else if x > max - 7. {
+            1.
+        } else {
+            0.
+        }
+    };
+    let screen = ctx.screen_rect();
+    let e = drag
+        .map(|d| d.edge)
+        .unwrap_or_else(|| vec2(side(pos.x, screen.width()), side(pos.y, screen.height())));
+    if e == Vec2::ZERO {
+        return;
+    }
+    ctx.set_cursor_icon(if e.x == 0. {
+        CursorIcon::ResizeVertical
+    } else if e.y == 0. {
+        CursorIcon::ResizeHorizontal
+    } else if e.x == e.y {
+        CursorIcon::ResizeNwSe
+    } else {
+        CursorIcon::ResizeNeSw
+    });
+    if ctx.input(|i| i.pointer.primary_pressed()) {
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                id,
+                DragSize {
+                    start: Rect::from_min_max(win.min * zoom, win.max * zoom),
+                    pointer: point,
+                    edge: e,
+                },
+            )
+        });
+    } else if let Some(d) = drag.filter(|_| ctx.input(|i| i.pointer.delta() != Vec2::ZERO)) {
+        let target = d.bounds(point);
+        if e.x < 0. || e.y < 0. {
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(target.min / zoom));
+        }
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(target.size() / zoom));
+    }
+}
+#[test]
+fn resize_anchors_opposite_corner() {
+    let d = DragSize {
+        start: Rect::from_min_max(pos2(10., 20.), pos2(810., 620.)),
+        pointer: pos2(10., 20.),
+        edge: vec2(-1., -1.),
+    };
+    let r = d.bounds(pos2(790., 600.));
+    assert_eq!(r.max, d.start.max);
+    assert_eq!(r.size(), vec2(320., 260.));
+}

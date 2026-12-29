@@ -553,7 +553,7 @@ impl App {
                 let mut preview = ui.new_child(UiBuilder::new().max_rect(card));
                 preview.set_clip_rect(inner.clip_rect());
                 preview.multiply_opacity(blend * (0.85 + lift * 0.15));
-                self.preview(&preview, card, g, size, slot.signum(), visibility);
+                self.preview(&preview, card, g, size);
             }
         }
         if count > 1 && r.height() > 180. {
@@ -599,7 +599,7 @@ impl App {
         };
         hit.on_hover_cursor(cursor);
     }
-    fn preview(&mut self, ui: &Ui, r: Rect, g: &Game, full: f32, dir: f32, visibility: f32) {
+    fn preview(&mut self, ui: &Ui, r: Rect, g: &Game, full: f32) {
         let p = ui.painter();
         let c = r.center();
         let w = r.width();
@@ -656,15 +656,6 @@ impl App {
                 Color32::WHITE,
             );
         }
-        let at = if small { c } else { c + vec2(0., h * 0.365) };
-        p.add(Shape::line(
-            vec![
-                at + vec2(-dir * 2.5, -5.),
-                at + vec2(dir * 2.5, 0.),
-                at + vec2(-dir * 2.5, 5.),
-            ],
-            Stroke::new(1.6_f32, Color32::WHITE.gamma_multiply(visibility)),
-        ));
     }
     fn slide(&mut self, ui: &mut Ui, r: Rect, g: &Game, full_size: f32) {
         let w = r.width();

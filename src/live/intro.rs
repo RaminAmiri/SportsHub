@@ -154,6 +154,20 @@ impl App {
                 Color32::WHITE,
             );
         }
+        if self.live.retries > 0 || self.live.index > 0 {
+            caption(
+                p,
+                pos2(c.x, r.bottom() - 32.),
+                if self.live.retries > 0 {
+                    "Reconnecting…"
+                } else {
+                    "Trying another source…"
+                },
+                r.width() - 24.,
+                14.,
+                Color32::WHITE,
+            );
+        }
         // A travelling arc indicates activity without suggesting a measured percentage.
         let radius = if self.live.teams.is_some() { 34. } else { 50. } * scale;
         p.circle_stroke(

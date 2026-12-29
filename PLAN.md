@@ -1,5 +1,13 @@
 # SportsHub roadmap
 
+## Next releases
+
+- [x] 0.47.0 — Stream recovery and window controls
+- [ ] 0.48.0 — Interface polish
+- [ ] 0.49.0 — Stream preferences
+- [ ] 0.50.0 — Performance
+- [ ] 0.51.0 — Desktop experience
+
 ## Desktop polish
 
 - [x] 0.42.0 — Match posters, glass, hover feedback and score changes

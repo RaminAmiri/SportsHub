@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.47.0 — Playback reliability
+
+Faster source recovery, continuous window resizing, fullscreen green button and cleaner posters and startup.
+
 ## Version 0.46.0
 
 Channel names are indexed during playlist loading. Playback scales rendering to the visible video area and skips hidden frames when minimized outside picture-in-picture. Unchanged backgrounds reuse the previous mesh. Guide recovery distinguishes channels without guide IDs by stream URL.

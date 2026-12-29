@@ -169,9 +169,9 @@ impl App {
 
         {
             let area = if visible {
-                r.shrink2(vec2(4., (r.height() * 0.3).min(88.)))
+                r.shrink2(vec2(9., (r.height() * 0.3).min(88.)))
             } else {
-                r
+                r.shrink(9.)
             };
             let hit = ui.interact(area, Id::new("video-hit"), Sense::click());
             if hit.double_clicked() {
@@ -373,6 +373,7 @@ impl App {
         if self.live.exhausted {
             if bar.button("Retry").clicked() {
                 self.live.retries = 0;
+                self.live.index = 0;
                 self.tune()
             }
         } else if button(

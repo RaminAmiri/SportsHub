@@ -230,8 +230,8 @@ impl App {
                         ctx.send_viewport_cmd(match i {
                             0 => ViewportCommand::Close,
                             1 => ViewportCommand::Minimized(true),
-                            _ => ViewportCommand::Maximized(
-                                !ctx.input(|i| i.viewport().maximized.unwrap_or(false)),
+                            _ => ViewportCommand::Fullscreen(
+                                !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)),
                             ),
                         })
                     }
