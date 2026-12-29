@@ -8,6 +8,18 @@ impl App {
                 let wide = ui.available_width() >= 780.;
                 let (bar, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 50.), Sense::hover());
+                let frost =
+                    ctx.animate_value_with_time(Id::new("strip-frost"), self.hero.collapse, 0.14);
+                if frost > 0.001 {
+                    let surface = bar.expand2(vec2(10., 3.));
+                    ui.painter()
+                        .rect_filled(surface, 0, self.base().gamma_multiply(0.66 * frost));
+                    ui.painter().hline(
+                        surface.x_range(),
+                        surface.bottom() - 0.5,
+                        Stroke::new(1_f32, self.ink().gamma_multiply(0.08 * frost)),
+                    );
+                }
                 let c = pos2(
                     if wide {
                         bar.center().x

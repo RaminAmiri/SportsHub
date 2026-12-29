@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.43.0
+
+Swipe the featured banner sideways to browse. A fast flick can advance up to three matches. Drag vertically to scroll the schedule. The banner shrinks to the two crests and score, then fades as you scroll. Rotation pauses during hover, while scrolling down the schedule, and when the window loses focus.
+
 ## Version 0.42.0
 
 Match posters use team lighting, larger crests, pointer reflections and separate score transitions. Scheduled cards retain their hover preview and only live cards start playback.

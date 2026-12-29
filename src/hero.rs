@@ -6,6 +6,10 @@ pub(super) struct Carousel {
     since: f64,
     paused: Option<f64>,
     grab: f32,
+    vertical: bool,
+    pub(super) collapse: f32,
+    suspended: Option<f64>,
+    cursor: Vec2,
     order: Vec<&'static str>,
     count: usize,
     phase: i32,
@@ -94,6 +98,60 @@ fn swipe_step(offset: f32, width: f32) -> i32 {
         1
     } else {
         -1
+    }
+}
+// Project release speed in card widths. Never coast a full lap on a short deck.
+fn fling(offset: f32, velocity: f32, width: f32, count: usize) -> i32 {
+    if count < 2 {
+        return 0;
+    }
+    let base = swipe_step(offset * width, width);
+    if offset.abs() < 0.025 || velocity.signum() != offset.signum() || velocity.abs() < 450. {
+        return base;
+    }
+    let travel = offset.abs() + velocity.abs() * 0.32 / width.max(440.);
+    let steps = (travel.round() as i32).clamp(1, (count - 1).min(3) as i32);
+    -offset.signum() as i32 * steps
+}
+fn settle(from: f32, t: f32) -> f32 {
+    if from.abs() <= 1. {
+        return from * spring(t);
+    }
+    // Coast through intermediate cards, then use the same spring for the last fraction.
+    let coast = 0.60;
+    if t < coast {
+        let u = t / coast;
+        from * (1. - u * 0.92)
+    } else {
+        let u = (t - coast) / (1. - coast);
+        if u >= 1. {
+            return 0.;
+        }
+        let v = 0.92 * (1. - coast) / coast;
+        from * (-7. * u).exp() * (0.08 * (6. * u).cos() + ((0.56 - v) / 6.) * (6. * u).sin())
+    }
+}
+fn visible_banner(full: Rect, top: f32) -> (Rect, f32) {
+    let mut r = full;
+    r.min.y = top.clamp(full.top(), full.bottom());
+    let collapse = 1. - r.height() / full.height();
+    (r, collapse)
+}
+impl Carousel {
+    pub(super) fn suspend(&mut self, now: f64) {
+        self.suspended.get_or_insert(now);
+    }
+    fn resume(&mut self, now: f64) {
+        if let Some(start) = self.suspended.take() {
+            let dt = (now - start).max(0.);
+            self.since += dt;
+            if let Some(t) = &mut self.paused {
+                *t += dt;
+            }
+            if let Some((t, _)) = &mut self.motion {
+                *t += dt;
+            }
+        }
     }
 }
 fn heading(p: &Painter, at: Pos2, text: &str, size: f32, width: f32, color: Color32) {
@@ -211,6 +269,7 @@ impl App {
     pub(super) fn match_banner(&mut self, ui: &mut Ui, games: &[Game]) {
         let featured = featured_games(games);
         let Some(first) = featured.first() else {
+            self.hero.collapse = 0.;
             self.hero.active = None;
             self.hero.motion = None;
             return;
@@ -226,7 +285,49 @@ impl App {
             self.hero.active = None;
             self.hero.motion = None;
         }
-        let time = ui.input(|i| i.time);
+        let wall = ui.input(|i| i.time);
+        let width = ui.available_width();
+        let height = (width * 0.275)
+            .clamp(224., 360.)
+            .min((ui.ctx().screen_rect().height() * 0.47).max(187.));
+        // Reserve a constant scroll extent and paint only the part below the fixed strip.
+        let (full, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        let (r, collapse) = visible_banner(full, ui.clip_rect().top());
+        self.hero.collapse = collapse;
+        let visible = ui.is_rect_visible(full) && r.height() > 36.;
+        let focused = ui.input(|i| i.focused && i.viewport().minimized != Some(true));
+        if visible && focused {
+            self.hero.resume(wall);
+        } else {
+            self.hero.suspend(wall);
+        }
+        // Maintain pointer capture past the top edge, even after the banner has faded.
+        let hit = ui.interact(r, ui.id().with("featured"), Sense::click_and_drag());
+        if hit.drag_started() {
+            let travel = ui.input(|i| {
+                i.pointer
+                    .press_origin()
+                    .zip(i.pointer.interact_pos())
+                    .map_or(i.pointer.delta(), |(a, b)| b - a)
+            });
+            self.hero.vertical = count == 1 || travel.y.abs() > travel.x.abs();
+        }
+        if self.hero.vertical && hit.dragged() {
+            let dy = hit.drag_delta().y;
+            ui.ctx().input_mut(|i| i.smooth_scroll_delta.y += dy);
+        }
+        if self.hero.vertical && hit.drag_stopped() {
+            let velocity = ui.input(|i| i.pointer.velocity().y.clamp(-2600., 2600.));
+            ui.data_mut(|d| d.insert_temp(Id::new("banner-coast"), (wall, velocity)));
+        }
+        if !visible {
+            return;
+        }
+        let time = self.hero.suspended.unwrap_or(wall);
+        let fade = ease(((r.height() - 36.) / 64.).clamp(0., 1.));
+        let mut layer = ui.new_child(UiBuilder::new().max_rect(r));
+        layer.multiply_opacity(fade);
+        let ui = &mut layer;
         let mut index = featured
             .iter()
             .position(|g| {
@@ -242,18 +343,21 @@ impl App {
                 self.hero.motion = None;
                 0
             });
-        let width = ui.available_width();
-        let height = (width * 0.275)
-            .clamp(224., 360.)
-            .min((ui.ctx().screen_rect().height() * 0.47).max(187.));
-        let (r, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        if !ui.is_rect_visible(r) {
-            return;
-        }
         let deck = Deck::new(width, count);
         let center = deck.rect(r, 0.);
-        let hit = ui.interact(r, ui.id().with("featured"), Sense::click_and_drag());
         let engaged = ui.rect_contains_pointer(r) || hit.dragged();
+        let paused = engaged || collapse > 0.03 || !focused;
+        let target = if engaged && !hit.dragged() && focused {
+            ui.input(|i| i.pointer.hover_pos())
+                .map_or(Vec2::ZERO, |pt| (pt - r.center()) / (r.size() * 0.5))
+        } else {
+            Vec2::ZERO
+        };
+        let delta = target - self.hero.cursor;
+        self.hero.cursor += delta * (1. - (-12. * ui.input(|i| i.stable_dt)).exp());
+        if focused && delta.length() > 0.006 {
+            ui.ctx().request_repaint();
+        }
         let reveal =
             ui.ctx()
                 .animate_bool_with_time(ui.id().with("banner-controls"), engaged, 0.24);
@@ -272,15 +376,16 @@ impl App {
         if count > 1 {
             let mut step = 0;
             if let Some((start, from)) = self.hero.motion {
-                let t = ((time - start) / 0.62).clamp(0., 1.) as f32;
-                offset = from * spring(t);
+                let duration = 0.56 + 0.17 * (from.abs() - 1.).max(0.) as f64;
+                let t = ((time - start) / duration).clamp(0., 1.) as f32;
+                offset = settle(from, t);
                 if t >= 1. {
                     self.hero.motion = None;
-                } else {
+                } else if focused {
                     ui.ctx().request_repaint();
                 }
             }
-            if hit.dragged() || hit.drag_stopped() {
+            if !self.hero.vertical && (hit.dragged() || hit.drag_stopped()) {
                 if hit.drag_started() {
                     self.hero.grab = offset;
                     self.hero.motion = None;
@@ -295,23 +400,21 @@ impl App {
                 offset = self.hero.grab;
                 self.hero.since = time;
                 if hit.drag_stopped() {
-                    step = swipe_step(offset * center.width(), center.width());
+                    step = fling(
+                        offset,
+                        ui.input(|i| i.pointer.velocity().x),
+                        center.width(),
+                        count,
+                    );
                     if step == 0 {
-                        let velocity = ui.input(|i| i.pointer.velocity().x);
-                        if velocity.abs() > 450.
-                            && offset.abs() > 0.035
-                            && velocity.signum() == offset.signum()
-                        {
-                            step = -velocity.signum() as i32;
-                        } else {
-                            self.hero.motion = Some((time, offset));
-                        }
+                        self.hero.motion = Some((time, offset));
+                        ui.ctx().request_repaint();
                     }
                 }
             } else if self.hero.motion.is_none() {
                 if hit.clicked() {
                     step = hover;
-                } else if !engaged
+                } else if !paused
                     && self.hero.paused.is_none()
                     && !ui.input(|i| i.pointer.any_down())
                     && time - self.hero.since >= 6.
@@ -327,7 +430,7 @@ impl App {
                 self.hero.motion = Some((time, offset));
                 ui.ctx().request_repaint();
             }
-            if engaged {
+            if paused {
                 let start = *self.hero.paused.get_or_insert(time);
                 self.hero.paused = Some(start.max(self.hero.since));
             } else if let Some(start) = self.hero.paused.take() {
@@ -347,7 +450,8 @@ impl App {
         ]);
         let visibility = 0.32 + 0.68 * reveal;
         let size = (height * 0.375).min(deck.main * 0.165);
-        for n in -2..=2 {
+        let anchor = -(offset.round() as i32);
+        for n in anchor - 2..=anchor + 2 {
             if count == 1 && n != 0 {
                 continue;
             }
@@ -367,8 +471,8 @@ impl App {
                 focused && n != 0,
                 0.16,
             );
-            let card = card.expand2(vec2(0., lift * height * 0.026));
-            ui.painter().add(
+            let card = card.expand2(vec2(0., lift * r.height() * 0.026));
+            p.add(
                 epaint::Shadow {
                     offset: [0, 4],
                     blur: 15,
@@ -379,10 +483,14 @@ impl App {
             );
             let mut inner = ui.new_child(UiBuilder::new().max_rect(card));
             inner.set_clip_rect(ui.clip_rect().intersect(r).intersect(card));
-            let texture = self.backdrop(ui, center, g, size);
+            let texture = self.backdrop(ui, deck.rect(full, 0.), g, size);
             // Crop toward the outer crest instead of compressing the whole backdrop.
             let span = (card.aspect_ratio() / center.aspect_ratio()).min(1.);
-            let start = (1. - span) * (0.5 + slot.signum() * 0.25);
+            let span = span * 0.94;
+            let start = (1. - span) * (0.5 + slot.clamp(-1., 1.) * 0.32)
+                - self.hero.cursor.x * 0.016 * (1. - depth);
+            let vertical = 0.94 - 0.46 * collapse;
+            let horizon = 0.5 - self.hero.cursor.y * 0.022 + 0.06 * collapse;
             // Project rounded strips into a shallow plane. The far edge recedes towards the outside.
             let mut photo = Mesh::with_texture(texture);
             let mut rim = Vec::new();
@@ -408,7 +516,7 @@ impl App {
                         pos: pt,
                         uv: pos2(
                             start + span * f * (1. + k) / z,
-                            0.5 + dir * (0.5 - cut / card.height()),
+                            horizon + dir * vertical * (0.5 - cut / card.height()),
                         ),
                         color: tint,
                     });
@@ -430,21 +538,26 @@ impl App {
             ));
             let blend = ease(((depth - 0.24) / 0.5).clamp(0., 1.));
             if blend < 1. {
-                inner.set_opacity(1. - blend);
+                inner.multiply_opacity(1. - blend);
                 self.slide(
-                    &inner,
-                    Rect::from_center_size(card.center(), center.size()),
+                    &mut inner,
+                    Rect::from_center_size(
+                        card.center() + vec2(-slot * center.width() * 0.085, 0.),
+                        center.size(),
+                    ),
                     g,
+                    size,
                 );
             }
             if blend > 0. {
                 let mut preview = ui.new_child(UiBuilder::new().max_rect(card));
                 preview.set_clip_rect(inner.clip_rect());
-                preview.set_opacity(blend * (0.85 + lift * 0.15));
+                preview.multiply_opacity(blend * (0.85 + lift * 0.15));
                 self.preview(&preview, card, g, size, slot.signum(), visibility);
             }
         }
-        if count > 1 {
+        if count > 1 && r.height() > 180. {
+            let visibility = visibility * ease(((r.height() - 180.) / 36.).clamp(0., 1.));
             let at = r.center_bottom() - vec2(0., 14.);
             let segments = count.min(7);
             let length = (deck.main * 0.32).clamp(86., 245.);
@@ -463,11 +576,12 @@ impl App {
                     p.rect_filled(fill, 2, self.accent().gamma_multiply(visibility));
                 }
             }
-            if !engaged {
-                ui.ctx().request_repaint_after(Duration::from_millis(120));
+            if !paused {
+                ui.ctx().request_repaint_after(Duration::from_millis(32));
             }
         }
-        if featured[index].state == 1
+        if fade > 0.5
+            && featured[index].state == 1
             && hit.clicked()
             && self.hero.motion.is_none()
             && pointer.is_some_and(|pos| center.contains(pos))
@@ -490,8 +604,8 @@ impl App {
         let c = r.center();
         let w = r.width();
         let h = r.height();
-        let small = w < 80.;
-        let mark = (w * 0.43).min(h * 0.22).max(14.);
+        let small = w < 80. || h < 128.;
+        let mark = (w * 0.43).min(h * 0.22).max(8.);
         for (side, t) in [(-1., &g.a), (1., &g.b)] {
             let at = c + vec2(0., side * h * 0.205);
             let pixels = physical_size(full, ui.ctx().pixels_per_point());
@@ -552,12 +666,17 @@ impl App {
             Stroke::new(1.6_f32, Color32::WHITE.gamma_multiply(visibility)),
         ));
     }
-    fn slide(&mut self, ui: &Ui, r: Rect, g: &Game) {
+    fn slide(&mut self, ui: &mut Ui, r: Rect, g: &Game, full_size: f32) {
         let w = r.width();
         let h = r.height();
         let small = w < 620.;
         let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(r));
-        let size = (h * 0.375).min(w * 0.165);
+        let compact = 1. - ease(((h - 108.) / 90.).clamp(0., 1.));
+        let size = full_size.min(h * 0.375).min(w * 0.165);
+        let foreground = p.clone();
+        let mut p = p;
+        let details = ease(((h - 144.) / 52.).clamp(0., 1.));
+        p.multiply_opacity(details);
 
         let c = r.center();
         let top = r.center_top() + vec2(0., h * 0.115);
@@ -571,7 +690,8 @@ impl App {
         let pill = Rect::from_center_size(pos2(x + 27., top.y), vec2(54., 22.));
         if g.state == 1 {
             p.rect_filled(pill, 11, style::rgb(0xc62f43));
-            let pulse = ui.input(|i| (i.time * 3.).sin() as f32);
+            let pulse =
+                (self.hero.suspended.unwrap_or_else(|| ui.input(|i| i.time)) * 3.).sin() as f32;
             p.circle_filled(
                 pill.left_center() + vec2(11., 0.),
                 5. + pulse,
@@ -630,8 +750,10 @@ impl App {
                     physical_size(side, ui.ctx().pixels_per_point()),
                 ))
                 .is_some_and(Option::is_some);
+            let mut meta = ui.new_child(UiBuilder::new().max_rect(r));
+            meta.multiply_opacity(details);
             self.artwork(
-                ui,
+                &meta,
                 &url,
                 Rect::from_center_size(pos2(league_x + side * 0.5, top.y), Vec2::splat(side)),
             );
@@ -657,6 +779,8 @@ impl App {
                 Color32::from_gray(244),
             );
         }
+        let mut p = foreground.clone();
+        p.multiply_opacity(ease(((h - 100.) / 54.).clamp(0., 1.)));
         if g.b.name.is_empty() {
             heading(
                 &p,
@@ -668,25 +792,53 @@ impl App {
             );
         } else {
             for (team, dir) in [(&g.a, -1.), (&g.b, 1.)] {
-                let at = c + vec2(dir * w * 0.265, -h * 0.075);
-                let ready = self
-                    .logos
-                    .get(&(
-                        team.logo.clone(),
-                        physical_size(size, ui.ctx().pixels_per_point()),
-                    ))
-                    .is_some_and(Option::is_some);
-                if !ready {
+                let at = c + vec2(
+                    dir * w * (0.265 - 0.024 * compact),
+                    -h * 0.075 * (1. - compact),
+                );
+                // Keep using the expanded texture while scrolling, including at fractional DPI.
+                let key = (
+                    team.logo.clone(),
+                    physical_size(full_size, ui.ctx().pixels_per_point()),
+                );
+                self.preload(&team.logo, key.1);
+                if let Some((texture, dark, _)) =
+                    self.logos.get(&key).and_then(Option::as_ref).or_else(|| {
+                        self.logos
+                            .get(&(
+                                team.logo.clone(),
+                                physical_size(poster::CREST, ui.ctx().pixels_per_point()),
+                            ))
+                            .and_then(Option::as_ref)
+                    })
+                {
+                    if *dark {
+                        foreground.circle_filled(at, size * 0.535, Color32::from_gray(237));
+                    }
+                    let dim = texture.size_vec2();
+                    foreground.image(
+                        texture.id(),
+                        Rect::from_center_size(at, dim * (size / dim.max_elem())),
+                        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                        Color32::WHITE,
+                    );
+                } else {
                     let initials: String = team
                         .name
                         .split_whitespace()
                         .filter_map(|s| s.chars().next())
                         .take(2)
                         .collect();
-                    p.circle_filled(at, size * 0.47, Color32::from_black_alpha(65));
-                    heading(&p, at, &initials, size * 0.34, size, Color32::WHITE);
+                    foreground.circle_filled(at, size * 0.47, Color32::from_black_alpha(65));
+                    heading(
+                        &foreground,
+                        at,
+                        &initials,
+                        size * 0.34,
+                        size,
+                        Color32::WHITE,
+                    );
                 }
-                self.logo(ui, team, at, size);
                 let name = if small && !team.code.is_empty() {
                     &team.code
                 } else {
@@ -694,7 +846,7 @@ impl App {
                 };
                 heading(
                     &p,
-                    pos2(at.x, r.top() + h * 0.69),
+                    pos2(at.x, r.top() + h * (0.69 + 0.095 * compact)),
                     name,
                     if small {
                         15.
@@ -716,9 +868,15 @@ impl App {
                     FontId::proportional(if small { 11. } else { 14. }),
                     Color32::from_gray(235),
                 );
-                if summary.size().x < w * 0.30 {
+                if h > 176. && summary.size().x < w * 0.30 {
+                    let mut p = foreground.clone();
+                    p.multiply_opacity(ease(((h - 176.) / 38.).clamp(0., 1.)));
                     p.galley(
-                        (pos2(at.x, r.top() + h * 0.795) - summary.size() / 2.).round(),
+                        (pos2(
+                            at.x,
+                            r.top() + h * (0.795 + compact * 0.095) + (23. - h * 0.105).max(0.),
+                        ) - summary.size() / 2.)
+                            .round(),
                         summary,
                         Color32::WHITE,
                     );
@@ -733,17 +891,19 @@ impl App {
             };
             let font = (h * 0.2).min(w * 0.43 / score.chars().count() as f32);
             score_heading(
-                &p,
-                c - vec2(0., h * if g.state == 1 { 0.11 } else { 0.045 }),
+                &foreground,
+                c - vec2(0., h * details * if g.state == 1 { 0.11 } else { 0.045 }),
                 &score,
                 font.max(13.),
                 w * 0.32,
                 Color32::WHITE,
             );
             if g.state == 1 && !self.hide {
+                let mut p = foreground.clone();
+                p.multiply_opacity(details);
                 heading(
                     &p,
-                    c + vec2(0., h * 0.035),
+                    c + vec2(0., h * (0.035 + 0.15 * (1. - details))),
                     &g.status,
                     if small { 11. } else { 14. },
                     w * 0.33,
@@ -761,9 +921,11 @@ impl App {
             } else {
                 "Full time".to_owned()
             };
+            let mut p = foreground.clone();
+            p.multiply_opacity(details);
             heading(
                 &p,
-                c + vec2(0., h * 0.102),
+                c + vec2(0., h * (0.102 + 0.055 * (1. - details))),
                 &detail,
                 if small { 11. } else { 14. },
                 w * 0.32,
@@ -771,6 +933,11 @@ impl App {
             );
             return;
         }
+        if details == 0. {
+            return;
+        }
+        let mut p = foreground;
+        p.multiply_opacity(ease(((h - 174.) / 38.).clamp(0., 1.)));
         let play = Rect::from_center_size(
             c + vec2(0., h * 0.21),
             vec2(
@@ -943,4 +1110,44 @@ impl App {
             })
         })
     }
+}
+
+#[test]
+fn quick_swipes_coast_without_skipping_a_full_deck() {
+    assert_eq!(fling(-0.05, -500., 900., 6), 1);
+    assert_eq!(fling(-0.25, -6000., 900., 6), 2);
+    assert_eq!(fling(0.35, 9000., 500., 9), -3);
+    assert_eq!(fling(0.35, 9000., 500., 2), -1);
+    assert_eq!(fling(0.03, -9000., 500., 2), 0);
+    assert_eq!(fling(0.50, 9000., 500., 1), 0);
+    for from in [-2.7, -1.5, 0., 0.7, 1.9, 3.] {
+        assert!((settle(from, 0.) - from).abs() < 0.001);
+        assert_eq!(settle(from, 1.), 0.);
+        assert!((settle(from, 0.59999) - settle(from, 0.60001)).abs() < 0.001);
+    }
+}
+#[test]
+fn banner_collapses_without_changing_feed_extent() {
+    let full = Rect::from_min_size(pos2(10., 50.), vec2(320., 240.));
+    for top in [0., 50., 120., 270., 310.] {
+        let (visible, fraction) = visible_banner(full, top);
+        assert_eq!(visible.bottom(), full.bottom());
+        assert!((0.0..=1.).contains(&fraction));
+        assert!((visible.height() - 240. * (1. - fraction)).abs() < 0.001);
+    }
+}
+#[test]
+fn freeze_preserves_rotation_and_slide_time() {
+    let mut deck = Carousel {
+        since: 1.,
+        paused: Some(2.),
+        motion: Some((1.8, 1.)),
+        ..Default::default()
+    };
+    deck.suspend(3.);
+    deck.suspend(15.);
+    deck.resume(63.);
+    assert_eq!(deck.since, 61.);
+    assert_eq!(deck.paused, Some(62.));
+    assert_eq!(deck.motion, Some((61.8, 1.)));
 }

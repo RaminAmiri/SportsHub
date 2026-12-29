@@ -1473,80 +1473,100 @@ impl App {
         if std::env::args().any(|a| a == "--final-test") {
             games.retain(|g| g.state == 2);
         }
-        ScrollArea::vertical()
+        let feed = ScrollArea::vertical()
             .id_salt(("feed", date, &self.selection.order))
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                let mut dx = 0.;
-                if let Some((start, dir)) = ui
-                    .ctx()
-                    .data(|d| d.get_temp::<(f64, f32)>(Id::new("date-motion")))
-                {
-                    let left = 1. - ((ui.input(|i| i.time) - start) / 0.23).clamp(0., 1.) as f32;
-                    if left > 0. {
-                        ui.multiply_opacity(1. - left * 0.65);
-                        dx = 24. * left * left * dir;
-                        ui.ctx().request_repaint();
-                    }
-                }
-                ui.with_visual_transform(
-                    emath::TSTransform::from_translation(vec2(dx, 0.)),
-                    |ui| {
-                        if games.is_empty() && self.busy {
-                            let t = ui.input(|i| i.time) as f32;
-                            for i in 0..3 {
-                                let (r, _) = ui.allocate_exact_size(
-                                    vec2(ui.available_width(), 110.),
-                                    Sense::hover(),
-                                );
-                                ui.painter().rect_filled(
-                                    r,
-                                    16,
-                                    Color32::from_white_alpha(
-                                        (4. + 2. * (t * 4. + i as f32).sin()) as u8,
-                                    ),
-                                );
-                            }
-                            ui.ctx().request_repaint_after(Duration::from_millis(50));
-                        }
-                        self.featured_colors = None;
-                        if date == now {
-                            self.match_banner(ui, &games);
-                        }
-                        if games.is_empty() && !self.busy {
-                            ui.label(if self.status.contains("unavailable") {
-                                "Schedule unavailable. Try Refresh in Settings."
-                            } else {
-                                "No matches for this date."
-                            });
-                        }
-                        self.shelf(
-                            ui,
-                            "My teams",
-                            None,
-                            games.iter().filter(|g| self.favorite(g)).collect(),
-                        );
-                        if date == now {
-                            self.shelf(
-                                ui,
-                                "Live now",
-                                None,
-                                games.iter().filter(|g| g.state == 1).collect(),
-                            );
-                            self.shelf(
-                                ui,
-                                "Later today",
-                                None,
-                                games.iter().filter(|g| g.state == 0).collect(),
-                            );
-                        }
-                        for (l, row) in self.selection.league_rows(&games) {
-                            self.shelf(ui, LEAGUES[l].0, Some(l), row);
-                        }
-                        ui.add_space(12.);
-                    },
-                );
+            .auto_shrink(false);
+        #[cfg(debug_assertions)]
+        let feed = if let Some(offset) =
+            std::env::args().find_map(|arg| arg.strip_prefix("--feed-offset=")?.parse::<f32>().ok())
+        {
+            feed.vertical_scroll_offset(offset)
+        } else {
+            feed
+        };
+        // Continue a vertical flick that started over the carousel. Manual input takes priority.
+        let coast = Id::new("banner-coast");
+        if let Some((start, v)) = ui.data_mut(|d| d.remove_temp::<(f64, f32)>(coast)) {
+            let (time, dt, interrupted) = ui.input(|i| {
+                (
+                    i.time,
+                    i.stable_dt.min(0.05),
+                    i.pointer.any_down() || i.raw_scroll_delta != Vec2::ZERO || !i.focused,
+                )
             });
+            let elapsed = (time - start) as f32;
+            if !interrupted && date == now && elapsed < 0.8 && v.abs() > 24. {
+                let next = v * (-7.5 * dt).exp();
+                ui.ctx()
+                    .input_mut(|i| i.smooth_scroll_delta.y += (v - next) / 7.5);
+                ui.data_mut(|d| d.insert_temp(coast, (start, next)));
+                ui.ctx().request_repaint();
+            }
+        }
+        feed.show(ui, |ui| {
+            let mut dx = 0.;
+            if let Some((start, dir)) = ui
+                .ctx()
+                .data(|d| d.get_temp::<(f64, f32)>(Id::new("date-motion")))
+            {
+                let left = 1. - ((ui.input(|i| i.time) - start) / 0.23).clamp(0., 1.) as f32;
+                if left > 0. {
+                    ui.multiply_opacity(1. - left * 0.65);
+                    dx = 24. * left * left * dir;
+                    ui.ctx().request_repaint();
+                }
+            }
+            ui.with_visual_transform(emath::TSTransform::from_translation(vec2(dx, 0.)), |ui| {
+                if games.is_empty() && self.busy {
+                    let t = ui.input(|i| i.time) as f32;
+                    for i in 0..3 {
+                        let (r, _) = ui
+                            .allocate_exact_size(vec2(ui.available_width(), 110.), Sense::hover());
+                        ui.painter().rect_filled(
+                            r,
+                            16,
+                            Color32::from_white_alpha((4. + 2. * (t * 4. + i as f32).sin()) as u8),
+                        );
+                    }
+                    ui.ctx().request_repaint_after(Duration::from_millis(50));
+                }
+                self.featured_colors = None;
+                if date == now {
+                    self.match_banner(ui, &games);
+                }
+                if games.is_empty() && !self.busy {
+                    ui.label(if self.status.contains("unavailable") {
+                        "Schedule unavailable. Try Refresh in Settings."
+                    } else {
+                        "No matches for this date."
+                    });
+                }
+                self.shelf(
+                    ui,
+                    "My teams",
+                    None,
+                    games.iter().filter(|g| self.favorite(g)).collect(),
+                );
+                if date == now {
+                    self.shelf(
+                        ui,
+                        "Live now",
+                        None,
+                        games.iter().filter(|g| g.state == 1).collect(),
+                    );
+                    self.shelf(
+                        ui,
+                        "Later today",
+                        None,
+                        games.iter().filter(|g| g.state == 0).collect(),
+                    );
+                }
+                for (l, row) in self.selection.league_rows(&games) {
+                    self.shelf(ui, LEAGUES[l].0, Some(l), row);
+                }
+                ui.add_space(12.);
+            });
+        });
     }
     fn tables(&mut self, ui: &mut Ui) {
         if self.table.is_null() {
@@ -1838,6 +1858,10 @@ impl eframe::App for App {
             }
         }
         let cinema = !self.playing.is_empty() && !self.live.in_pip();
+        if cinema || self.page != Page::Watch || self.date != today() {
+            self.hero.suspend(ctx.input(|i| i.time));
+            self.hero.collapse = 0.;
+        }
         if cinema {
             ctx.layer_painter(LayerId::background()).rect_filled(
                 ctx.screen_rect(),
