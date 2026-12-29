@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.53.0
+
+Responsive sports browser with independent scrolling and remembered countries.
+
 ## Version 0.52.0
 
 Subscription summary, private account editor and individual guide status.

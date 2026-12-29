@@ -538,7 +538,7 @@ impl App {
         app
     }
     fn save_config(&mut self) {
-        let mut v = json!({"keys":self.shortcuts_map,"tray":self.tray_enabled,"auto_check":self.auto_check,"hud_ms":self.playback.hud_ms,"skip_secs":self.playback.skip_secs,"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"ambient":self.ambient.saved(),"hide":self.hide,"teams":self.fav,"pins":self.pins});
+        let mut v = json!({"region":self.selection.place().0,"country":self.selection.place().1,"keys":self.shortcuts_map,"tray":self.tray_enabled,"auto_check":self.auto_check,"hud_ms":self.playback.hud_ms,"skip_secs":self.playback.skip_secs,"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"ambient":self.ambient.saved(),"hide":self.hide,"teams":self.fav,"pins":self.pins});
         if !dir().join("sources.bin").exists() && self.source.configured() {
             let old = read_json(dir().join("preferences.json"));
             if old["playlist"].is_string() {

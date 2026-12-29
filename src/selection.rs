@@ -59,6 +59,10 @@ pub struct Selection {
     query: String,
     pub(super) expanded: HashSet<String>,
     selected_only: bool,
+    columns: bool,
+    active: &'static str,
+    location: (&'static str, &'static str),
+    regions: HashSet<&'static str>,
 }
 const CONTINENTS: &[&str] = &[
     "Europe",
@@ -142,6 +146,21 @@ impl Selection {
             query: String::new(),
             expanded: HashSet::new(),
             selected_only: false,
+            columns: false,
+            active: "soccer",
+            location: FOOTBALL
+                .iter()
+                .map(|r| location(r.2, r.4))
+                .find(|&(a, b)| v["region"] == a && v["country"] == b)
+                .unwrap_or(("Europe", "England")),
+            regions: HashSet::from([
+                "Europe",
+                CONTINENTS
+                    .iter()
+                    .copied()
+                    .find(|r| v["region"] == *r)
+                    .unwrap_or("Europe"),
+            ]),
         }
     }
     pub fn saved(&self) -> Vec<&'static str> {
@@ -205,7 +224,7 @@ impl Selection {
             }
             rows.push((r, hit));
             let key = self.order[index];
-            if self.expanded.contains(key) {
+            if !self.columns && self.expanded.contains(key) {
                 ui.push_id(key, |ui| {
                     Frame::new()
                         .fill(ui.visuals().panel_fill)
@@ -218,7 +237,7 @@ impl Selection {
                 });
             }
         }
-        let expanded = self.order.iter().any(|k| self.expanded.contains(*k));
+        let expanded = !self.columns && self.order.iter().any(|k| self.expanded.contains(*k));
         if expanded {
             if let Some((from, _, dy, done)) = drag {
                 let center = rows[from].0.center().y + dy;
@@ -353,8 +372,14 @@ impl Selection {
                 Color32::from_gray(172),
             );
             let at = r.right_center() - vec2(20., 0.);
-            let open = self.expanded.contains(key);
-            chevron(ui, at, open, accent, key);
+            if self.columns {
+                if self.active == key {
+                    p.rect_filled(r, 10, accent.gamma_multiply(0.12));
+                    p.circle_filled(at, 3.5, accent);
+                }
+            } else {
+                chevron(ui, at, self.expanded.contains(key), accent, key);
+            }
             if drag.is_none()
                 && hit
                     .clone()
@@ -371,7 +396,11 @@ impl Selection {
                     )
                     .clicked()
             {
-                self.expand(key);
+                if self.columns {
+                    self.active = key;
+                } else {
+                    self.expand(key);
+                }
             }
         }
         if let Some((from, to, _, true)) = drag {
@@ -395,7 +424,8 @@ impl Selection {
                 self.query.clear();
                 self.selected_only = false;
             }
-            if self.order.iter().any(|k| self.expanded.contains(*k))
+            if !self.columns
+                && self.order.iter().any(|k| self.expanded.contains(*k))
                 && !self.selected_only
                 && self.query.trim().is_empty()
                 && ui.link("Collapse all").clicked()
@@ -527,6 +557,140 @@ impl Selection {
             }
         }
     }
+    pub fn place(&self) -> (&str, &str) {
+        self.location
+    }
+    fn countries(&mut self, ui: &mut Ui, accent: Color32) {
+        for &area in CONTINENTS {
+            let mut countries = std::collections::BTreeMap::<_, Vec<usize>>::new();
+            for &(id, _, group, _, name) in FOOTBALL {
+                let (region, country) = location(group, name);
+                if region == area {
+                    countries.entry(country).or_default().push(id);
+                }
+            }
+            if countries.is_empty() {
+                continue;
+            }
+            let open = self.regions.contains(area);
+            let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 35.), Sense::click());
+            chevron(ui, r.left_center() + vec2(10., 0.), open, accent, area);
+            ui.painter().text(
+                r.left_center() + vec2(25., 0.),
+                Align2::LEFT_CENTER,
+                area,
+                FontId::new(15., FontFamily::Name("Medium".into())),
+                accent,
+            );
+            if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() && !self.regions.remove(area)
+            {
+                self.regions.insert(area);
+            }
+            if !open {
+                continue;
+            }
+            for (country, ids) in countries {
+                let count = ids.iter().filter(|id| self.enabled.contains(id)).count();
+                let (r, hit) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 34.), Sense::click());
+                let selected = self.location == (area, country);
+                let p = ui.painter();
+                if selected || hit.hovered() {
+                    p.rect_filled(
+                        r,
+                        9,
+                        accent.gamma_multiply(if selected { 0.16 } else { 0.07 }),
+                    );
+                }
+                let label = match country {
+                    "Continental competitions" => "Continental",
+                    "World competitions" => "World",
+                    s => s,
+                };
+                p.text(
+                    r.left_center() + vec2(12., 0.),
+                    Align2::LEFT_CENTER,
+                    label,
+                    FontId::proportional(14.),
+                    Color32::WHITE,
+                );
+                p.text(
+                    r.right_center() - vec2(8., 0.),
+                    Align2::RIGHT_CENTER,
+                    format!("{count}/{}", ids.len()),
+                    FontId::proportional(12.),
+                    if count > 0 { accent } else { Color32::GRAY },
+                );
+                if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    self.location = (area, country);
+                }
+            }
+        }
+    }
+    fn panes(&mut self, ui: &mut Ui, accent: Color32) {
+        let full = ui.available_rect_before_wrap();
+        let soccer = self.active == "soccer";
+        let three = soccer && full.width() >= 824.;
+        let mut x = full.left();
+        for pane in 0..3 {
+            if pane == 1 && !three {
+                continue;
+            }
+            let width = match pane {
+                0 => (full.width() * 0.26).clamp(220., 270.),
+                1 => (full.width() * 0.28).clamp(246., 315.),
+                _ => full.right() - x,
+            };
+            let rect = Rect::from_min_size(pos2(x, full.top()), vec2(width, full.height()));
+            x += width + 12.;
+            ui.scope_builder(UiBuilder::new().id_salt(pane).max_rect(rect), |ui| {
+                Frame::NONE
+                    .fill(Color32::from_black_alpha(42))
+                    .inner_margin(10)
+                    .corner_radius(13)
+                    .show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        let title = match pane {
+                            0 => "Sports",
+                            1 => "Regions",
+                            _ if three => self.location.1,
+                            _ => SPORTS.iter().find(|s| s.1 == self.active).unwrap().0,
+                        };
+                        ui.strong(title);
+                        ui.add_space(5.);
+                        ui.spacing_mut().item_spacing.y = 3.;
+                        ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .id_salt((
+                                pane,
+                                if pane == 2 { self.active } else { "" },
+                                if pane == 2 && three {
+                                    self.location.1
+                                } else {
+                                    ""
+                                },
+                            ))
+                            .show(ui, |ui| match pane {
+                                0 => self.sport_rows(ui, accent),
+                                1 => self.countries(ui, accent),
+                                _ if three => {
+                                    let ids: Vec<_> = FOOTBALL
+                                        .iter()
+                                        .filter(|r| location(r.2, r.4) == self.location)
+                                        .map(|r| r.0)
+                                        .collect();
+                                    self.choices(ui, &ids);
+                                }
+                                _ => self.branch(ui, self.active, accent),
+                            });
+                    });
+            });
+            if soccer != (self.active == "soccer") {
+                ui.ctx().request_repaint();
+                break;
+            }
+        }
+    }
     fn list_sports(&mut self, ui: &mut Ui, accent: Color32) {
         let q = self.query.trim().to_lowercase();
         if q.is_empty() && !self.selected_only {
@@ -587,15 +751,27 @@ impl App {
         let accent = self.accent();
         let old_order = self.selection.order.clone();
         let old = self.selection.enabled.clone();
+        let old_place = self.selection.location;
+        self.selection.columns = ui.available_width() >= 590.
+            && ui.available_height() > 280.
+            && self.selection.query.is_empty()
+            && !self.selection.selected_only;
         self.selection.controls(ui);
-        ScrollArea::vertical()
-            .id_salt((
-                "sports-preferences",
-                self.selection.selected_only,
-                &self.selection.query,
-            ))
-            .auto_shrink([false, true])
-            .show(ui, |ui| self.selection.list_sports(ui, accent));
+        if self.selection.columns
+            && self.selection.query.is_empty()
+            && !self.selection.selected_only
+        {
+            self.selection.panes(ui, accent);
+        } else {
+            ScrollArea::vertical()
+                .id_salt((
+                    "sports-preferences",
+                    self.selection.selected_only,
+                    &self.selection.query,
+                ))
+                .auto_shrink([false, true])
+                .show(ui, |ui| self.selection.list_sports(ui, accent));
+        }
         if self.selection.enabled != old {
             if self
                 .filter
@@ -606,7 +782,7 @@ impl App {
             self.games.retain(|g| self.selection.enabled.contains(&g.l));
             self.selection.dirty = true;
             self.save_config();
-        } else if old_order != self.selection.order {
+        } else if old_order != self.selection.order || old_place != self.selection.location {
             self.save_config();
         }
     }

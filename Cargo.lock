@@ -2011,7 +2011,7 @@ dependencies = [
 
 [[package]]
 name = "sportshub"
-version = "0.52.0"
+version = "0.53.0"
 dependencies = [
  "chrono",
  "eframe",

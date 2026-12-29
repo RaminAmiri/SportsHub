@@ -168,7 +168,16 @@ impl App {
             });
             let body = Rect::from_min_max(
                 pos2(split + 30., r.top() + 14.),
-                pos2((split + 890.).min(r.right() - 8.), r.bottom()),
+                pos2(
+                    (split
+                        + if self.section == Section::Sports {
+                            1370.
+                        } else {
+                            920.
+                        })
+                    .min(r.right() - 8.),
+                    r.bottom(),
+                ),
             );
             ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
                 ui.heading(title(self.section));
