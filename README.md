@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.61.0
+
+Control automatic retries and backup sources, select preferred stream quality, audio, subtitles and framing, and see live technical statistics. Remembered variants last until exit.
+
 ## Version 0.60.0
 
 About page, release history, update progress and privacy-safe build details.

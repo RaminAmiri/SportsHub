@@ -19,6 +19,7 @@ const SECTIONS: [(Section, &str, u32); 6] = [
 ];
 
 const RELEASES:&[(&str,&str)]=&[
+    ("0.61.0","Choose recovery, stream quality and language preferences. See playback statistics and adjust video framing."),
     ("0.60.0","View release notes, check for updates and copy diagnostic information without sharing account details."),
     ("0.59.0","Remap keyboard shortcuts and customize the live buffer."),
     ("0.58.0","Preview themes and personalize motion, card size and colours."),
@@ -473,6 +474,53 @@ impl App {
                 );
             }
         });
+        let old = self.stream;
+        group(ui, "Stream recovery", accent, |ui| {
+            toggle_row(
+                ui,
+                "Retry automatically",
+                "Try a failed stream once more.",
+                &mut self.stream.retry,
+            );
+            toggle_row(
+                ui,
+                "Switch sources",
+                "Try another matching stream after failure.",
+                &mut self.stream.fallback,
+            );
+            toggle_row(
+                ui,
+                "Remember working source",
+                "Prefer a working channel variant until you quit.",
+                &mut self.stream.remember,
+            );
+            stream_option(ui, "Quality", &mut self.stream.quality, &live::QUALITY);
+        });
+        group(ui, "Audio & video", accent, |ui| {
+            stream_option(ui, "Audio", &mut self.stream.audio, &live::LANG);
+            let mut subs = live::LANG;
+            subs[0] = "Off";
+            stream_option(ui, "Subtitles", &mut self.stream.sub, &subs);
+            stream_option(
+                ui,
+                "Framing",
+                &mut self.stream.frame,
+                &["Fit", "Fill", "Stretch"],
+            );
+            toggle_row(
+                ui,
+                "Playback statistics",
+                "Show resolution, frame rate, bitrate and dropped frames.",
+                &mut self.stream.stats,
+            );
+            ui.weak("Quality and language preferences apply on the next stream when available.");
+        });
+        if old != self.stream {
+            if !self.stream.remember {
+                self.successful.clear();
+            }
+            self.save_config();
+        }
     }
     fn keyboard_preferences(&mut self, ui: &mut Ui) {
         let accent = self.accent();
@@ -874,6 +922,18 @@ fn toggle_row(ui: &mut Ui, name: &str, detail: &str, value: &mut bool) -> bool {
         style::switch(ui, value, "", false);
     });
     before != *value
+}
+fn stream_option(ui: &mut Ui, title: &str, index: &mut usize, items: &[&str]) {
+    setting_row(ui, title, "", |ui| {
+        ComboBox::from_id_salt(("stream", title))
+            .width(134.)
+            .selected_text(items[*index])
+            .show_ui(ui, |ui| {
+                for (i, label) in items.iter().enumerate() {
+                    ui.selectable_value(index, i, *label);
+                }
+            });
+    });
 }
 fn setting_row(ui: &mut Ui, title: &str, detail: &str, control: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {

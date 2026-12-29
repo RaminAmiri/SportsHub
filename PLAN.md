@@ -11,7 +11,7 @@
 - [x] 0.58.0 — Appearance and live previews
 - [x] 0.59.0 — Playback and shortcut editor
 - [x] 0.60.0 — About and updates
-- [ ] 0.61.0 — Streaming reliability and performance
+- [x] 0.61.0 — Streaming reliability and performance
 
 ## Previous releases
 

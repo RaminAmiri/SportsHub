@@ -252,6 +252,8 @@ struct App {
     guide_status: String,
     tray_enabled: bool,
     tray_active: bool,
+    stream: live::Preferences,
+    successful: std::collections::HashMap<String, String>,
     auto_check: bool,
     shortcuts_map: [usize; 5],
     upgrade: String,
@@ -410,6 +412,8 @@ impl App {
             guide_status: String::new(),
             tray_enabled: p["tray"].as_bool().unwrap_or(false),
             tray_active: false,
+            stream: live::Preferences::load(&p["stream"]),
+            successful: Default::default(),
             auto_check: p["auto_check"].as_bool().unwrap_or(false),
             shortcuts_map: settings::load_keys(&p["keys"]),
             upgrade: String::new(),
@@ -577,7 +581,7 @@ impl App {
         app
     }
     fn save_config(&mut self) {
-        let mut v = json!({"league_order":self.selection.league_order(),"region":self.selection.place().0,"country":self.selection.place().1,"keys":self.shortcuts_map,"tray":self.tray_enabled,"auto_check":self.auto_check,"wheel":self.playback.wheel,"double_full":self.playback.double_full,"remember_volume":self.playback.remember,"volume":self.playback.volume,"hud_ms":self.playback.hud_ms,"skip_secs":self.playback.skip_secs,"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"ambient":self.ambient.saved(),"hide":self.hide,"teams":self.fav,"pins":self.pins});
+        let mut v = json!({"stream":self.stream.saved(),"league_order":self.selection.league_order(),"region":self.selection.place().0,"country":self.selection.place().1,"keys":self.shortcuts_map,"tray":self.tray_enabled,"auto_check":self.auto_check,"wheel":self.playback.wheel,"double_full":self.playback.double_full,"remember_volume":self.playback.remember,"volume":self.playback.volume,"hud_ms":self.playback.hud_ms,"skip_secs":self.playback.skip_secs,"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"ambient":self.ambient.saved(),"hide":self.hide,"teams":self.fav,"pins":self.pins});
         if !dir().join("sources.bin").exists() && self.source.configured() {
             let old = read_json(dir().join("preferences.json"));
             if old["playlist"].is_string() {
