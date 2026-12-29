@@ -692,7 +692,12 @@ pub(super) fn sample(ui: &Ui, p: Pos2) -> Option<Color32> {
     backdrop(ui).map(|b| b.at(p))
 }
 pub(super) fn frost(ui: &Ui, r: Rect, lift: f32) {
-    let Some(bg) = backdrop(ui) else { return };
+    if let Some(shape) = frost_shape(ui, r, lift) {
+        ui.painter().add(shape);
+    }
+}
+pub(super) fn frost_shape(ui: &Ui, r: Rect, lift: f32) -> Option<Shape> {
+    let bg = backdrop(ui)?;
     let mut m = Mesh::default();
     // Refract the rim inward and blur the underlying light with a weighted cross kernel.
     for j in 0..=8 {
@@ -726,5 +731,5 @@ pub(super) fn frost(ui: &Ui, r: Rect, lift: f32) {
             }
         }
     }
-    ui.painter().add(m);
+    Some(Shape::mesh(m))
 }

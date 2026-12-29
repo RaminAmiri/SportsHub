@@ -4,9 +4,13 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.63.0
+
+Solar Flare is the default logo and Windows shortcut icon. Settings panels and controls respond to ambient lighting.
+
 ## Version 0.62.0
 
-Choose one of ten offline logos under Settings → Appearance → App logo. Windows shortcuts use Electric Blue.
+Choose one of ten offline logos under Settings → Appearance → App logo.
 
 ## Version 0.61.0
 

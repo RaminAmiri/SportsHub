@@ -69,7 +69,7 @@ pub fn mark_index(v: &Value) -> usize {
     MARKS
         .iter()
         .position(|m| Some(m.0) == v["app_logo"].as_str())
-        .unwrap_or(0)
+        .unwrap_or(2)
 }
 impl App {
     pub fn mark_name(&self) -> &'static str {
@@ -407,8 +407,8 @@ mod tests {
     }
     #[test]
     fn icon_is_cached() {
-        assert_eq!(mark_index(&Value::Null), 0);
-        assert_eq!(mark_index(&json!({"app_logo":"unknown"})), 0);
+        assert_eq!(mark_index(&Value::Null), 2);
+        assert_eq!(mark_index(&json!({"app_logo":"unknown"})), 2);
         for (i, entry) in MARKS.iter().enumerate() {
             assert_eq!(mark_index(&json!({"app_logo":entry.0})), i);
             let icon = shared_icon(i);
@@ -416,6 +416,10 @@ mod tests {
             assert!(icon.rgba.chunks_exact(4).any(|p| p[3] > 100));
             assert!(MARKS[..i].iter().all(|m| m.2 != entry.2));
         }
+        assert_eq!(
+            MARKS[mark_index(&Value::Null)].2,
+            include_bytes!("../assets/SportsHub.png")
+        );
         let a = shared_icon(0);
         let b = shared_icon(0);
         assert!(std::sync::Arc::ptr_eq(&a, &b));
@@ -437,6 +441,67 @@ pub fn form_spacing(ui: &mut Ui) {
 // Symmetric travel lets a switch reverse smoothly even mid-animation.
 pub fn spring(t: f32) -> f32 {
     t - 0.24 * (std::f32::consts::TAU * t).sin()
+}
+// Reserve the background before laying out children, then use their final bounds.
+pub fn glass(ui: &mut Ui, margin: Margin, body: impl FnOnce(&mut Ui)) {
+    let p = ui.painter().clone();
+    let layer = p.add(Shape::Noop);
+    let hit = Frame::NONE.inner_margin(margin).show(ui, body).response;
+    let r = hit.rect;
+    if !ui.is_rect_visible(r) || r.width() < 34. || r.height() < 34. {
+        return;
+    }
+    let hover = ui.ctx().animate_bool_with_time(
+        hit.id.with("glass"),
+        hit.contains_pointer(),
+        motion(ui, 0.2),
+    );
+    let accent = ui.visuals().hyperlink_color;
+    let mut shapes = Vec::with_capacity(4);
+    if let Some(frost) = ambient::frost_shape(ui, r, hover) {
+        shapes.push(frost);
+    }
+    shapes.push(Shape::rect_filled(r, 16, Color32::from_black_alpha(48)));
+    shapes.push(Shape::rect_filled(
+        r,
+        16,
+        Color32::from_white_alpha(3 + (hover * 3.) as u8),
+    ));
+    shapes.push(Shape::rect_stroke(
+        r,
+        16,
+        Stroke::new(
+            1_f32,
+            Color32::from_white_alpha(12).lerp_to_gamma(accent.gamma_multiply(0.36), hover),
+        ),
+        StrokeKind::Inside,
+    ));
+    p.set(layer, Shape::Vec(shapes));
+}
+pub fn glass_controls(ui: &mut Ui) {
+    let v = ui.visuals_mut();
+    v.extreme_bg_color = Color32::from_black_alpha(75);
+    let accent = v.hyperlink_color;
+    for (state, fill, stroke) in [
+        (
+            &mut v.widgets.inactive,
+            Color32::from_white_alpha(6),
+            Color32::from_white_alpha(14),
+        ),
+        (
+            &mut v.widgets.hovered,
+            accent.gamma_multiply(0.12),
+            accent.gamma_multiply(0.38),
+        ),
+        (
+            &mut v.widgets.active,
+            accent.gamma_multiply(0.20),
+            accent.gamma_multiply(0.52),
+        ),
+    ] {
+        state.weak_bg_fill = fill;
+        state.bg_stroke = Stroke::new(1_f32, stroke);
+    }
 }
 pub fn switch(ui: &mut Ui, value: &mut bool, label: &str, wide: bool) -> Response {
     let font = TextStyle::Body.resolve(ui.style());
@@ -468,8 +533,13 @@ pub fn switch(ui: &mut Ui, value: &mut bool, label: &str, wide: bool) -> Respons
     if ui.is_rect_visible(r) {
         let p = ui.painter();
         let accent = ui.visuals().hyperlink_color;
-        if hit.hovered() && wide {
-            p.rect_filled(r, 6, Color32::from_white_alpha(9));
+        let hot = ui.ctx().animate_bool_with_time(
+            hit.id.with("switch-hover"),
+            hit.hovered(),
+            motion(ui, 0.17),
+        );
+        if wide && hot > 0. {
+            p.rect_filled(r, 8, accent.gamma_multiply(0.085 * hot));
         }
         let center = if wide {
             r.right_center() - vec2(22., 0.)
@@ -477,19 +547,15 @@ pub fn switch(ui: &mut Ui, value: &mut bool, label: &str, wide: bool) -> Respons
             r.left_center() + vec2(19., 0.)
         };
         let track = Rect::from_center_size(center, vec2(38., 22.));
+        let edge = Color32::from_white_alpha(31)
+            .lerp_to_gamma(accent.gamma_multiply(0.84), t.max(hot * 0.56));
+        p.rect_filled(track, 11, Color32::from_black_alpha(54));
         p.rect_filled(
             track,
             11,
-            mix(
-                if hit.hovered() {
-                    rgb(0x68707c)
-                } else {
-                    rgb(0x494e58)
-                },
-                accent,
-                t,
-            ),
+            Color32::from_white_alpha(9).lerp_to_gamma(accent.gamma_multiply(0.76), t),
         );
+        p.rect_stroke(track, 11, Stroke::new(1_f32, edge), StrokeKind::Inside);
         if hit.has_focus() {
             p.rect_stroke(
                 track.expand(2.),
@@ -499,7 +565,7 @@ pub fn switch(ui: &mut Ui, value: &mut bool, label: &str, wide: bool) -> Respons
             );
         }
         let thumb = center + vec2(16. * (spring(t) - 0.5), 0.);
-        let stretch = 8. * t * (1. - t);
+        let stretch = 8. * t * (1. - t) + hot * 0.65;
         let knob = Rect::from_center_size(thumb, vec2(16. + 2. * stretch, 16.));
         p.rect_filled(
             knob.translate(vec2(0., 1.)).expand(0.5),

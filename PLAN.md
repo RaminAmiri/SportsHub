@@ -15,6 +15,8 @@
 
 - [x] 0.62.0 — Selectable SportsHub logos
 
+- [x] 0.63.0 — Solar Flare and translucent settings
+
 ## Previous releases
 
 - [x] 0.47.0 — Stream recovery and window controls

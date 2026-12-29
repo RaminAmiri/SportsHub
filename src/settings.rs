@@ -19,6 +19,7 @@ const SECTIONS: [(Section, &str, u32); 6] = [
 ];
 
 const RELEASES:&[(&str,&str)]=&[
+    ("0.63.0","Solar Flare is now the default logo. Settings panels and switches pick up your ambient colours."),
     ("0.62.0","Choose your SportsHub logo from ten styles in Appearance."),
     ("0.61.0","Choose recovery, stream quality and language preferences. See playback statistics and adjust video framing."),
     ("0.60.0","View release notes, check for updates and copy diagnostic information without sharing account details."),
@@ -108,6 +109,7 @@ fn preference(ui: &mut Ui, name: &str, value: &mut u64, items: &[(u64, &str)]) {
 impl App {
     pub(super) fn settings(&mut self, ui: &mut Ui) {
         style::form_spacing(ui);
+        style::glass_controls(ui);
         ui.spacing_mut().interact_size.y = 36.;
         ui.spacing_mut().button_padding = vec2(12., 8.);
         ui.visuals_mut().widgets.inactive.corner_radius = CornerRadius::same(9);
@@ -591,7 +593,7 @@ impl App {
                     accent.gamma_multiply(0.009),
                 );
             }
-            style::logo(ui, r.shrink(10.),self.mark);
+            style::logo(ui, r.shrink(10.), self.mark);
             ui.label(RichText::new("SportsHub").size(26.).strong());
             ui.label(format!("Version {version}"));
             ui.hyperlink_to("© 2026 @Ramiirio", "https://x.com/Ramiirio");
@@ -902,19 +904,15 @@ fn action(ui: &mut Ui, label: &str, busy: bool, success: bool) -> bool {
 }
 fn group(ui: &mut Ui, name: &str, accent: Color32, body: impl FnOnce(&mut Ui)) {
     ui.label(RichText::new(name).size(15.).strong().color(accent));
-    Frame::new()
-        .fill(Color32::from_rgba_unmultiplied(55, 60, 70, 72))
-        .stroke(Stroke::new(1_f32, Color32::from_black_alpha(30)))
-        .corner_radius(14)
-        .inner_margin(Margin::symmetric(
-            if ui.available_width() < 450. { 10 } else { 18 },
-            14,
-        ))
-        .show(ui, |ui| {
+    style::glass(
+        ui,
+        Margin::symmetric(if ui.available_width() < 450. { 10 } else { 18 }, 14),
+        |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 10.;
             body(ui);
-        });
+        },
+    );
     ui.add_space(12.);
 }
 fn toggle_row(ui: &mut Ui, name: &str, detail: &str, value: &mut bool) -> bool {
@@ -984,13 +982,8 @@ impl App {
     fn iptv_settings(&mut self, ui: &mut Ui) {
         let accent = self.accent();
         let connected = self.source.configured();
-        let panel = Frame::NONE
-            .fill(self.paper().gamma_multiply(0.83))
-            .inner_margin(16)
-            .corner_radius(15)
-            .stroke(Stroke::new(1_f32, self.ink().gamma_multiply(0.09)));
         if connected {
-            panel.show(ui, |ui| {
+            style::glass(ui, Margin::same(16), |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal_wrapped(|ui| {
                     ui.heading(if self.source.xtream {
@@ -1104,7 +1097,7 @@ impl App {
             });
             ui.add_space(6.);
             if !self.editing {
-                panel.show(ui, |ui| {
+                style::glass(ui, Margin::same(16), |ui| {
                     ui.set_min_width(ui.available_width());
                     setting_row(
                         ui,

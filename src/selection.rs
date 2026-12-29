@@ -863,46 +863,42 @@ impl Selection {
             let rect = Rect::from_min_size(pos2(x, full.top()), vec2(width, full.height()));
             x += width + 12.;
             ui.scope_builder(UiBuilder::new().id_salt(pane).max_rect(rect), |ui| {
-                Frame::NONE
-                    .fill(Color32::from_black_alpha(42))
-                    .inner_margin(10)
-                    .corner_radius(13)
-                    .show(ui, |ui| {
-                        ui.set_min_size(ui.available_size());
-                        let title = match pane {
-                            0 => "Sports",
-                            1 => "Regions",
-                            _ if three => self.location.1,
-                            _ => SPORTS.iter().find(|s| s.1 == self.active).unwrap().0,
-                        };
-                        ui.strong(title);
-                        ui.add_space(5.);
-                        ui.spacing_mut().item_spacing.y = 3.;
-                        ScrollArea::vertical()
-                            .auto_shrink([false, false])
-                            .id_salt((
-                                pane,
-                                if pane == 2 { self.active } else { "" },
-                                if pane == 2 && three {
-                                    self.location.1
-                                } else {
-                                    ""
-                                },
-                            ))
-                            .show(ui, |ui| match pane {
-                                0 => self.sport_rows(ui, accent),
-                                1 => self.countries(ui, accent),
-                                _ if three => {
-                                    let ids: Vec<_> = FOOTBALL
-                                        .iter()
-                                        .filter(|r| location(r.2, r.4) == self.location)
-                                        .map(|r| r.0)
-                                        .collect();
-                                    self.choices(ui, &ids);
-                                }
-                                _ => self.branch(ui, self.active, accent),
-                            });
-                    });
+                style::glass(ui, Margin::same(10), |ui| {
+                    ui.set_min_size(ui.available_size());
+                    let title = match pane {
+                        0 => "Sports",
+                        1 => "Regions",
+                        _ if three => self.location.1,
+                        _ => SPORTS.iter().find(|s| s.1 == self.active).unwrap().0,
+                    };
+                    ui.strong(title);
+                    ui.add_space(5.);
+                    ui.spacing_mut().item_spacing.y = 3.;
+                    ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .id_salt((
+                            pane,
+                            if pane == 2 { self.active } else { "" },
+                            if pane == 2 && three {
+                                self.location.1
+                            } else {
+                                ""
+                            },
+                        ))
+                        .show(ui, |ui| match pane {
+                            0 => self.sport_rows(ui, accent),
+                            1 => self.countries(ui, accent),
+                            _ if three => {
+                                let ids: Vec<_> = FOOTBALL
+                                    .iter()
+                                    .filter(|r| location(r.2, r.4) == self.location)
+                                    .map(|r| r.0)
+                                    .collect();
+                                self.choices(ui, &ids);
+                            }
+                            _ => self.branch(ui, self.active, accent),
+                        });
+                });
             });
             if soccer != (self.active == "soccer") {
                 ui.ctx().request_repaint();
@@ -1097,7 +1093,10 @@ impl App {
             && ui.available_height() > 280.
             && self.selection.query.is_empty()
             && !self.selection.selected_only;
-        self.selection.controls(ui);
+        style::glass(ui, Margin::symmetric(12, 9), |ui| {
+            ui.set_width(ui.available_width());
+            self.selection.controls(ui);
+        });
         if self.selection.columns
             && self.selection.query.is_empty()
             && !self.selection.selected_only
