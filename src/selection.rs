@@ -1,5 +1,5 @@
 use super::*;
-const SPORTS: &[(&str, &str)] = &[
+pub(super) const SPORTS: &[(&str, &str)] = &[
     ("Football", "soccer"),
     ("Basketball", "basketball"),
     ("American football", "football"),
@@ -10,7 +10,7 @@ const SPORTS: &[(&str, &str)] = &[
     ("Cricket", "cricket"),
     ("Volleyball", "volleyball"),
 ];
-fn sport_key(path: &str) -> &str {
+pub(super) fn sport_key(path: &str) -> &str {
     if path.starts_with("guide/") {
         return "mma";
     }

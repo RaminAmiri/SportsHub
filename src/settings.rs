@@ -19,6 +19,7 @@ const SECTIONS: [(Section, &str, u32); 6] = [
 ];
 
 const RELEASES:&[(&str,&str)]=&[
+    ("0.67.0","Choose a sport and search for your club across competitions in the new translucent team editor."),
     ("0.66.0","Follow clubs in My Teams and see one featured match per team. The completed launch logo now holds for a second."),
     ("0.65.0","Your chosen logo unfolds from S to H at launch. Click or press Esc to skip. Reduced motion keeps the logo still."),
     ("0.64.0","Appearance uses translucent panels. Open Streams in the player to switch sources, search channels or change audio and subtitles."),

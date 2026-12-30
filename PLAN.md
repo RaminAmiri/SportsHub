@@ -23,6 +23,8 @@
 
 - [x] 0.66.0 — Follow clubs in My Teams and see one featured match per team. The completed launch logo now holds for a second.
 
+- [x] 0.67.0 — Choose a sport and search for your club across competitions in the new translucent team editor.
+
 ## Previous releases
 
 - [x] 0.47.0 — Stream recovery and window controls

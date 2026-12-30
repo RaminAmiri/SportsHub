@@ -150,6 +150,7 @@ fn cache(url: &str) -> PathBuf {
 enum Msg {
     LeagueArt(usize, String),
     Roster(usize, Vec<Team>),
+    TeamSearch((&'static str, String), Option<Vec<(usize, Team)>>),
 
     Cached(Source, Vec<Channel>, Vec<Station>),
     Upgrade(String),
@@ -598,6 +599,9 @@ impl App {
             app.page = Page::Teams;
             if std::env::args().any(|a| a == "--edit-test") {
                 app.open_teams();
+                if std::env::args().any(|a| a == "--madrid-test") {
+                    app.teams.query = "Real Madrid".into();
+                }
             }
         }
         app.request_scores(false);
@@ -872,6 +876,7 @@ impl App {
         self.monitor(ctx);
         while let Ok(m) = self.rx.try_recv() {
             match m {
+                Msg::TeamSearch(query, clubs) => self.teams.results(query, clubs),
                 Msg::Roster(l, clubs) => self.teams.receive(l, clubs),
                 Msg::LeagueArt(l, url) => {
                     self.leagues.insert(l, url);
