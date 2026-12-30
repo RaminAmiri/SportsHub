@@ -18,24 +18,6 @@ const SECTIONS: [(Section, &str, u32); 6] = [
     (Section::About, "About", 0xe946),
 ];
 
-const RELEASES:&[(&str,&str)]=&[
-    ("0.67.0","Choose a sport and search for your club across competitions in the new translucent team editor."),
-    ("0.66.0","Follow clubs in My Teams and see one featured match per team. The completed launch logo now holds for a second."),
-    ("0.65.0","Your chosen logo unfolds from S to H at launch. Click or press Esc to skip. Reduced motion keeps the logo still."),
-    ("0.64.0","Appearance uses translucent panels. Open Streams in the player to switch sources, search channels or change audio and subtitles."),
-    ("0.63.0","Solar Flare is now the default logo. Settings panels and switches pick up your ambient colours."),
-    ("0.62.0","Choose your SportsHub logo from ten styles in Appearance."),
-    ("0.61.0","Choose recovery, stream quality and language preferences. See playback statistics and adjust video framing."),
-    ("0.60.0","View release notes, check for updates and copy diagnostic information without sharing account details."),
-    ("0.59.0","Remap keyboard shortcuts and customize the live buffer."),
-    ("0.58.0","Preview themes and personalize motion, card size and colours."),
-    ("0.57.0","Grouped desktop, match and storage preferences."),
-    ("0.56.0","Animated competition ordering and switches."),
-];
-#[test]
-fn current_release_first() {
-    assert_eq!(RELEASES[0].0, env!("CARGO_PKG_VERSION"));
-}
 const HIDE: [(u64, &str); 5] = [
     (1500, "1.5 seconds"),
     (2800, "2.8 seconds"),
@@ -632,14 +614,10 @@ impl App {
                 });
             }
         });
-        group(ui, "What’s new", accent, |ui| {
-            ui.label(RELEASES[0].1);
-            ui.collapsing("Earlier versions", |ui| {
-                for (tag, note) in &RELEASES[1..] {
-                    ui.strong(*tag);
-                    ui.label(*note);
-                }
-            });
+        group(ui, "First official release", accent, |ui| {
+            ui.label(
+                "Follow your teams, check live scores and watch matches with your own TV provider.",
+            );
             ui.hyperlink_to(
                 "GitHub releases",
                 "https://github.com/RaminAmiri/SportsHub/releases",

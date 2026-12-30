@@ -154,6 +154,8 @@ mod tests {
     #[test]
     fn version_order() {
         assert!(version("v0.10.0") > version("0.9.9"));
+        assert!(version("v1.0.0") > version("0.67.0"));
+        assert!(version(env!("CARGO_PKG_VERSION")) >= version("1.0.0"));
         assert_eq!(version("v1.0.0-beta"), None)
     }
     #[test]

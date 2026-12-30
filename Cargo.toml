@@ -1,6 +1,6 @@
 [package]
 name="sportshub"
-version="0.67.0"
+version="1.0.0"
 edition="2021"
 [[bin]]
 name="SportsHub-Rust"

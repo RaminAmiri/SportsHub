@@ -10,3 +10,5 @@ profile/
 sources.bin
 preferences.json
 .env*
+/preview.png
+/settings.png
