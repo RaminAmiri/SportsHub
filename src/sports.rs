@@ -76,7 +76,7 @@ impl App {
                     ui.heading(&p.team.name);
                     let k = key(p.league, &p.team);
                     if ui
-                        .selectable_label(self.fav.contains(&k), "★ Follow")
+                        .selectable_label(teams::owner(&self.fav, &k).is_some(), "★ Follow")
                         .clicked()
                     {
                         follow = Some(k)

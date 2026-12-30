@@ -21,6 +21,8 @@
 
 - [x] 0.65.0 — Your chosen logo unfolds from S to H at launch. Click or press Esc to skip. Reduced motion keeps the logo still.
 
+- [x] 0.66.0 — Follow clubs in My Teams and see one featured match per team. The completed launch logo now holds for a second.
+
 ## Previous releases
 
 - [x] 0.47.0 — Stream recovery and window controls

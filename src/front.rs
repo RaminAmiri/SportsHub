@@ -115,7 +115,7 @@ impl App {
             .show_separator_line(false)
             .frame(Frame::NONE.inner_margin(Margin::symmetric(10, 3)))
             .show(ctx, |ui| {
-                let wide = ui.available_width() >= 780.;
+                let wide = ui.available_width() >= 880.;
                 let (bar, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 50.), Sense::hover());
                 let frost =
@@ -134,11 +134,11 @@ impl App {
                     if wide {
                         bar.center().x
                     } else {
-                        bar.left() + 87.
+                        bar.left() + 132.
                     },
                     bar.center().y,
                 );
-                let nav = Rect::from_center_size(c, vec2(168., 38.));
+                let nav = Rect::from_center_size(c, vec2(258., 38.));
                 let p = ui.painter().clone();
                 p.rect_filled(nav, 19, Color32::from_white_alpha(3));
                 p.rect_stroke(
@@ -147,14 +147,14 @@ impl App {
                     Stroke::new(1_f32, Color32::from_white_alpha(7)),
                     StrokeKind::Inside,
                 );
-                let t = ctx.animate_bool_with_time(
-                    Id::new("settings-tab"),
-                    self.page == Page::Settings,
-                    self.ambient.duration(0.32),
+                let t = ctx.animate_value_with_time(
+                    Id::new("main-tabs"),
+                    self.page as usize as f32,
+                    self.ambient.duration(0.29),
                 );
                 let slider = Rect::from_center_size(
-                    c + vec2(81. * (style::spring(t) - 0.5), 0.),
-                    vec2(81. + 56. * t * (1. - t), 32.),
+                    c + vec2(84. * (t - 1.), 0.),
+                    vec2(84. + 14. * (t - t.round()).abs(), 32.),
                 );
                 p.rect_filled(slider, 16, self.accent().gamma_multiply(0.19));
                 p.rect_stroke(
@@ -176,15 +176,17 @@ impl App {
                 } else {
                     bar.left()
                 };
-                for (i, (page, label)) in [(Page::Watch, "Matches"), (Page::Settings, "Settings")]
-                    .into_iter()
-                    .enumerate()
+                for (i, (page, label)) in [
+                    (Page::Watch, "Matches"),
+                    (Page::Teams, "My Teams"),
+                    (Page::Settings, "Settings"),
+                ]
+                .into_iter()
+                .enumerate()
                 {
                     let active = page == self.page;
-                    let r = Rect::from_center_size(
-                        c + vec2(81. * (i as f32 - 0.5), 0.),
-                        vec2(81., 32.),
-                    );
+                    let r =
+                        Rect::from_center_size(c + vec2(84. * (i as f32 - 1.), 0.), vec2(84., 32.));
                     let hit = toolbar_button(ui, r, label);
                     p.text(
                         r.center(),
@@ -196,10 +198,8 @@ impl App {
                             self.ink(),
                             if hit.hovered() {
                                 1.
-                            } else if i == 0 {
-                                1. - t
                             } else {
-                                t
+                                (1. - (i as f32 - t).abs()).max(0.)
                             },
                         ),
                     );
@@ -211,7 +211,13 @@ impl App {
                             self.reset_editor();
                         }
                         self.page = page;
-                        if page == Page::Watch && self.selection.dirty {
+                        self.hero = Default::default();
+                        self.featured_colors = None;
+                        if page != Page::Settings
+                            && (self.selection.dirty
+                                || (self.date != today()
+                                    || (page == Page::Teams && !self.fav.is_empty())))
+                        {
                             self.selection.dirty = false;
                             self.request_scores(false);
                         }

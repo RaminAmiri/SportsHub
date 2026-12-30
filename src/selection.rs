@@ -1163,6 +1163,19 @@ impl App {
 }
 pub fn unpack(v: &Value, league: Option<usize>, enabled: &HashSet<usize>) -> Vec<Game> {
     if let Some(l) = league {
+        if LEAGUES[l].1.starts_with("soccer/") && v["events"][0]["league"]["slug"].is_string() {
+            return list(&v["events"])
+                .filter_map(|e| {
+                    let competition = match e["league"]["slug"].as_str() {
+                        Some(slug) => LEAGUES
+                            .iter()
+                            .position(|(_, path)| path.strip_prefix("soccer/") == Some(slug))?,
+                        None => l,
+                    };
+                    parse_game(e, competition)
+                })
+                .collect();
+        }
         return parse(v, l);
     }
     list(&v["events"])

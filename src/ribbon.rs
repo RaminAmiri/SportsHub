@@ -19,7 +19,7 @@ impl Launch {
         let reduced = motion < 0.1;
         let time = elapsed / motion.clamp(1., 1.14);
         if cinema
-            || time >= if reduced { 0.32 } else { 1.96 }
+            || time >= if reduced { 1.05 } else { 2.98 }
             || ctx.input(|i| {
                 i.pointer.any_pressed() || i.key_pressed(Key::Escape) || i.key_pressed(Key::Space)
             })
@@ -31,7 +31,7 @@ impl Launch {
         let reveal = if reduced {
             0.
         } else {
-            smooth(1.71, 1.96, time)
+            smooth(2.73, 2.98, time)
         };
         p.set_opacity(1. - reveal);
         draw(
@@ -260,17 +260,26 @@ fn draw(p: &Painter, screen: Rect, mark: usize, t: f32) {
         p.add(light);
     }
     if settle > 0. {
-        let font = FontId::new(
-            (size * 0.103).clamp(17., 30.),
-            FontFamily::Name("Medium".into()),
-        );
-        p.text(
-            center + vec2(0., size * 0.41 + 9. * (1. - settle)),
-            Align2::CENTER_CENTER,
-            "SportsHub",
-            font,
-            Color32::WHITE.gamma_multiply(settle),
-        );
+        let height = (size * 0.119).clamp(19., 36.);
+        let mut word = eframe::egui::text::LayoutJob::default();
+        for (part, color) in [
+            ("Sports", Color32::WHITE),
+            ("Hub", style::mix(hue, Color32::WHITE, 0.32)),
+        ] {
+            word.append(
+                part,
+                0.,
+                TextFormat {
+                    font_id: FontId::new(height, FontFamily::Name("Display".into())),
+                    extra_letter_spacing: -height * 0.035,
+                    color: color.gamma_multiply(settle),
+                    ..Default::default()
+                },
+            );
+        }
+        let word = p.layout_job(word);
+        let at = center + vec2(0., size * 0.425 + 9. * (1. - settle));
+        p.galley(at - word.size() * 0.5, word, Color32::WHITE);
     }
 }
 
@@ -283,7 +292,7 @@ mod tests {
         let ctx = Context::default();
         let mut fonts = FontDefinitions::default();
         fonts.families.insert(
-            FontFamily::Name("Medium".into()),
+            FontFamily::Name("Display".into()),
             fonts.families[&FontFamily::Proportional].clone(),
         );
         ctx.set_fonts(fonts);

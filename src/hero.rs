@@ -267,7 +267,20 @@ impl App {
 }
 impl App {
     pub(super) fn match_banner(&mut self, ui: &mut Ui, games: &[Game]) {
-        let featured = featured_games(games);
+        let personal = self.page == Page::Teams;
+        let featured = if personal {
+            games.iter().collect()
+        } else {
+            featured_games(games)
+        };
+        // Two favourites may meet in the same fixture. Their slides still have separate identities.
+        let identity = |i: usize| {
+            if personal {
+                (i, self.teams.owners[i].clone())
+            } else {
+                (featured[i].l, featured[i].id.clone())
+            }
+        };
         let Some(first) = featured.first() else {
             self.hero.collapse = 0.;
             self.hero.active = None;
@@ -328,16 +341,18 @@ impl App {
         let mut layer = ui.new_child(UiBuilder::new().max_rect(r));
         layer.multiply_opacity(fade);
         let ui = &mut layer;
-        let mut index = featured
-            .iter()
-            .position(|g| {
-                self.hero
-                    .active
-                    .as_ref()
-                    .is_some_and(|(l, id)| g.l == *l && g.id == *id)
+        let mut index = (0..count)
+            .find(|&i| {
+                self.hero.active.as_ref().is_some_and(|id| {
+                    if personal {
+                        id.0 == i && id.1 == self.teams.owners[i]
+                    } else {
+                        id.0 == featured[i].l && id.1 == featured[i].id
+                    }
+                })
             })
             .unwrap_or_else(|| {
-                self.hero.active = Some((featured[0].l, featured[0].id.clone()));
+                self.hero.active = Some(identity(0));
                 self.hero.since = time;
                 self.hero.paused = None;
                 self.hero.motion = None;
@@ -395,7 +410,7 @@ impl App {
                     let whole = self.hero.grab.trunc() as i32;
                     self.hero.grab -= whole as f32;
                     index = neighbor(index, -whole, count);
-                    self.hero.active = Some((featured[index].l, featured[index].id.clone()));
+                    self.hero.active = Some(identity(index));
                 }
                 offset = self.hero.grab;
                 self.hero.since = time;
@@ -424,7 +439,7 @@ impl App {
             }
             if step != 0 {
                 index = neighbor(index, step, count);
-                self.hero.active = Some((featured[index].l, featured[index].id.clone()));
+                self.hero.active = Some(identity(index));
                 self.hero.since = time;
                 offset += step as f32;
                 self.hero.motion = Some((time, offset));
@@ -463,7 +478,8 @@ impl App {
             if !card.intersects(r) {
                 continue;
             }
-            let g = featured[neighbor(index, n, count)];
+            let slot_id = neighbor(index, n, count);
+            let g = featured[slot_id];
             let depth = slot.abs().min(1.);
             let focused = n == hover && engaged && !hit.dragged();
             let lift = ui.ctx().animate_bool_with_time(
@@ -547,6 +563,11 @@ impl App {
                     ),
                     g,
                     size,
+                    if personal {
+                        self.teams.owners.get(slot_id).cloned()
+                    } else {
+                        None
+                    },
                 );
             }
             if blend > 0. {
@@ -607,6 +628,11 @@ impl App {
         let c = r.center();
         let w = r.width();
         let h = r.height();
+        if g.state == -1 {
+            let size = (w * 0.51).min(h * 0.45);
+            self.logo(ui, &g.a, c, size);
+            return;
+        }
         let small = w < 80. || h < 128.;
         let mark = (w * 0.43).min(h * 0.22).max(8.);
         for (side, t) in [(-1., &g.a), (1., &g.b)] {
@@ -660,7 +686,7 @@ impl App {
             );
         }
     }
-    fn slide(&mut self, ui: &mut Ui, r: Rect, g: &Game, full_size: f32) {
+    fn slide(&mut self, ui: &mut Ui, r: Rect, g: &Game, full_size: f32, owner: Option<String>) {
         let w = r.width();
         let h = r.height();
         let small = w < 620.;
@@ -675,7 +701,39 @@ impl App {
         let c = r.center();
         let top = r.center_top() + vec2(0., h * 0.115);
         let league = LEAGUES[g.l].0;
-        let venue = if g.venue.is_empty() {
+        if g.state == -1 {
+            let logo_size = (h * 0.37).min(108.);
+            self.logo(ui, &g.a, c - vec2(0., h * 0.14), logo_size);
+            heading(
+                &p,
+                c + vec2(0., h * 0.14),
+                &g.a.name,
+                20.,
+                w * 0.85,
+                Color32::WHITE,
+            );
+            heading(
+                &p,
+                c + vec2(0., h * 0.30),
+                if self.busy {
+                    "Checking schedule…"
+                } else {
+                    "Next fixture unavailable"
+                },
+                14.,
+                w * 0.85,
+                Color32::LIGHT_GRAY,
+            );
+            return;
+        }
+        let venue = if let Some(owner) = owner {
+            let t = if teams::owner(&self.fav, &key(g.l, &g.a)) == Some(&owner) {
+                &g.a
+            } else {
+                &g.b
+            };
+            format!("★  {}", t.name)
+        } else if g.venue.is_empty() {
             g.start.format("Start · %H:%M").to_string()
         } else {
             g.venue.clone()
@@ -714,7 +772,13 @@ impl App {
             heading(
                 &p,
                 pill.center(),
-                if upcoming { "LATER" } else { "FINAL" },
+                if upcoming && g.day() != today() {
+                    "NEXT"
+                } else if upcoming {
+                    "LATER"
+                } else {
+                    "FINAL"
+                },
                 11.,
                 50.,
                 style::rgb(0x10141b),
@@ -909,7 +973,11 @@ impl App {
             let detail = if g.b.name.is_empty() {
                 g.score(self.hide)
             } else if g.state == 0 {
-                "Later today".to_owned()
+                if g.day() == today() {
+                    "Later today".to_owned()
+                } else {
+                    g.start.format("%a %d %b").to_string()
+                }
             } else if self.hide {
                 "Score hidden".to_owned()
             } else {

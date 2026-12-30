@@ -13,6 +13,7 @@ mod selection;
 mod sports;
 mod storage;
 mod style;
+mod teams;
 
 use chrono::{Duration as Days, Local, NaiveDate};
 use data::*;
@@ -148,6 +149,7 @@ fn cache(url: &str) -> PathBuf {
 }
 enum Msg {
     LeagueArt(usize, String),
+    Roster(usize, Vec<Team>),
 
     Cached(Source, Vec<Channel>, Vec<Station>),
     Upgrade(String),
@@ -170,6 +172,7 @@ enum Msg {
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
     Watch,
+    Teams,
     Settings,
 }
 mod ambient;
@@ -207,6 +210,7 @@ struct App {
     show_channels: bool,
     date: NaiveDate,
     fav: HashSet<String>,
+    teams: teams::Teams,
     pins: HashMap<String, String>,
     frame_no: u64,
     logo_use: HashMap<(String, u32), u64>,
@@ -359,6 +363,7 @@ impl App {
             show_channels: false,
             date: today(),
             fav: selection::load_teams(&p),
+            teams: teams::Teams::load(&p),
             pins: serde_json::from_value(p["pins"].clone()).unwrap_or_default(),
             frame_no: 0,
             logo_use: HashMap::new(),
@@ -588,12 +593,20 @@ impl App {
             app.diagnostics = true;
             return app;
         }
+        #[cfg(debug_assertions)]
+        if std::env::args().any(|a| a == "--teams-test") {
+            app.page = Page::Teams;
+            if std::env::args().any(|a| a == "--edit-test") {
+                app.open_teams();
+            }
+        }
         app.request_scores(false);
         app.sources();
         app
     }
     fn save_config(&mut self) {
         let mut v = json!({"app_logo":self.mark_name(),"stream":self.stream.saved(),"league_order":self.selection.league_order(),"region":self.selection.place().0,"country":self.selection.place().1,"keys":self.shortcuts_map,"tray":self.tray_enabled,"auto_check":self.auto_check,"wheel":self.playback.wheel,"double_full":self.playback.double_full,"remember_volume":self.playback.remember,"volume":self.playback.volume,"hud_ms":self.playback.hud_ms,"skip_secs":self.playback.skip_secs,"refresh_minutes":self.refresh_minutes,"buffer_seconds":self.buffer_seconds,"hardware":self.hardware,"catalog_version":2,"sport_order":self.selection.order,"competitions":self.selection.saved(),"theme":self.theme,"ambient":self.ambient.saved(),"hide":self.hide,"teams":self.fav,"pins":self.pins});
+        v["team_info"] = self.teams.saved(&self.fav);
         if !dir().join("sources.bin").exists() && self.source.configured() {
             let old = read_json(dir().join("preferences.json"));
             if old["playlist"].is_string() {
@@ -613,22 +626,31 @@ impl App {
         let n = self.seq;
         self.busy = true;
         self.last = Instant::now();
-        let enabled = std::sync::Arc::new(self.selection.enabled.clone());
+        let mut enabled = self.selection.enabled.clone();
+        let personal = self.page == Page::Teams;
+        if personal {
+            for k in &self.fav {
+                if let Some((l, _)) = schedule(k) {
+                    enabled.insert(l);
+                }
+            }
+        }
+        let enabled = std::sync::Arc::new(enabled);
         let date = self.date;
         let now = today();
         let fav = &self.fav;
         self.games.retain(|g| {
             (g.day() - date).num_days().abs() <= 3
                 || (g.state == 1 && (g.day() - now).num_days().abs() <= 1)
-                || fav.contains(&key(g.l, &g.a))
-                || fav.contains(&key(g.l, &g.b))
+                || teams::owner(fav, &key(g.l, &g.a)).is_some()
+                || teams::owner(fav, &key(g.l, &g.b)).is_some()
         });
         let mut jobs = vec![];
         let mut active = HashSet::new();
         let bulk =
             self.filter.is_none() && FOOTBALL.iter().filter(|r| enabled.contains(&r.0)).count() > 1;
         for d in 0..3 {
-            let date = self.date + Days::days(d);
+            let date = (if personal { now } else { self.date }) + Days::days(d);
             if bulk {
                 let url=format!("https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates={}&limit=1000",date.format("%Y%m%d"));
                 if date == today() {
@@ -653,10 +675,13 @@ impl App {
         }
         for id in &self.fav {
             if let Some((l, url)) = schedule(id) {
-                if enabled.contains(&l) && self.filter.is_none_or(|f| l == f) {
+                if self.filter.is_none_or(|f| l == f) {
                     jobs.push((Some(l), url));
                 }
             }
+        }
+        if personal {
+            jobs.sort_by_key(|(_, url)| (!active.contains(url), !url.contains("/schedule?")));
         }
         let generation = self.generation.clone();
         use std::sync::atomic::Ordering;
@@ -745,7 +770,17 @@ impl App {
             .map(|(i, g)| ((g.l, g.id.clone()), i))
             .collect();
         for g in items {
-            if !self.selection.enabled.contains(&g.l) {
+            if !individual(g.l) {
+                for t in [&g.a, &g.b] {
+                    if !t.id.is_empty() && !t.name.is_empty() {
+                        self.teams
+                            .known
+                            .entry(key(g.l, t))
+                            .or_insert_with(|| t.clone());
+                    }
+                }
+            }
+            if !self.selection.enabled.contains(&g.l) && !self.favorite(&g) {
                 continue;
             }
             let i = *lookup
@@ -754,6 +789,25 @@ impl App {
             if i == self.games.len() {
                 self.games.push(g);
             } else if self.games[i].state <= g.state {
+                let mut g = g;
+                let prev = &self.games[i];
+                if g.networks.is_empty() {
+                    g.networks.clone_from(&prev.networks);
+                }
+                for (new, old) in [(&mut g.a, &prev.a), (&mut g.b, &prev.b)] {
+                    if new.id == old.id {
+                        if new.logo.is_empty() {
+                            new.logo.clone_from(&old.logo);
+                        }
+                        if new.record.is_empty() {
+                            new.record.clone_from(&old.record);
+                        }
+                        if new.score.is_empty() && g.state == prev.state {
+                            new.score.clone_from(&old.score);
+                        }
+                        new.tint = new.tint.or(old.tint);
+                    }
+                }
                 self.games[i] = g;
             }
         }
@@ -766,7 +820,7 @@ impl App {
             .iter()
             .filter(|g| g.day() == self.date || self.favorite(g))
             .collect();
-        priority.sort_by_key(|g| (!self.favorite(g), g.state != 1, g.state == 2));
+        priority.sort_by_cached_key(|g| (!self.favorite(g), g.state != 1, g.state == 2));
         let urls: Vec<_> = priority
             .iter()
             .take(4)
@@ -805,7 +859,9 @@ impl App {
         });
     }
     fn follow(&mut self, k: String) {
-        if !self.fav.remove(&k) {
+        if let Some(saved) = teams::owner(&self.fav, &k).cloned() {
+            self.fav.remove(&saved);
+        } else {
             self.fav.insert(k);
         }
         self.save_config();
@@ -816,6 +872,7 @@ impl App {
         self.monitor(ctx);
         while let Ok(m) = self.rx.try_recv() {
             match m {
+                Msg::Roster(l, clubs) => self.teams.receive(l, clubs),
                 Msg::LeagueArt(l, url) => {
                     self.leagues.insert(l, url);
                 }
@@ -1054,7 +1111,8 @@ impl App {
         }
     }
     fn favorite(&self, g: &Game) -> bool {
-        self.fav.contains(&key(g.l, &g.a)) || self.fav.contains(&key(g.l, &g.b))
+        teams::owner(&self.fav, &key(g.l, &g.a)).is_some()
+            || teams::owner(&self.fav, &key(g.l, &g.b)).is_some()
     }
     fn matches(&self, g: &Game) -> Vec<usize> {
         if g.id.starts_with("guide/") {
@@ -1490,7 +1548,15 @@ impl App {
             }
         }
         let shelf = ScrollArea::horizontal()
-            .id_salt(("posters", self.date, name, league, &self.selection.order))
+            .id_salt((
+                "posters",
+                self.page as usize,
+                self.date,
+                name,
+                league,
+                &self.selection.order,
+                self.teams.filter_for(self.page),
+            ))
             .max_height(158.)
             .auto_shrink([false, true])
             .show(ui, |ui| {
@@ -1553,7 +1619,7 @@ impl App {
     }
     fn home(&mut self, ui: &mut Ui) {
         style::form_spacing(ui);
-        if ui.ctx().screen_rect().width() < 800. {
+        if ui.ctx().screen_rect().width() < 900. {
             self.filters(ui);
         }
         if self
@@ -1797,8 +1863,12 @@ impl App {
                         ui.horizontal(|ui| {
                             if ui
                                 .selectable_label(
-                                    self.fav.contains(&k),
-                                    if self.fav.contains(&k) { "★" } else { "☆" },
+                                    teams::owner(&self.fav, &k).is_some(),
+                                    if teams::owner(&self.fav, &k).is_some() {
+                                        "★"
+                                    } else {
+                                        "☆"
+                                    },
                                 )
                                 .clicked()
                             {
@@ -2083,7 +2153,10 @@ impl eframe::App for App {
         {
             return;
         }
-        if cinema || self.page != Page::Watch || self.date != today() {
+        if cinema
+            || self.page == Page::Settings
+            || (self.page == Page::Watch && self.date != today())
+        {
             self.hero.suspend(ctx.input(|i| i.time));
             self.hero.collapse = 0.;
         }
@@ -2098,7 +2171,7 @@ impl eframe::App for App {
                 ctx,
                 self.base(),
                 &mut self.phase,
-                if self.page == Page::Watch {
+                if self.page != Page::Settings {
                     self.featured_colors
                 } else {
                     None
@@ -2138,19 +2211,17 @@ impl eframe::App for App {
                     self.overlay(ui);
                     return;
                 }
-                let slide = ctx.animate_bool_with_time(
+                let page = self.page as usize as f32;
+                let slide = ctx.animate_value_with_time(
                     Id::new("body-transition"),
-                    self.page == Page::Settings,
-                    0.2,
+                    page,
+                    self.ambient.duration(0.2),
                 );
-                let fade = if self.page == Page::Settings {
-                    slide
-                } else {
-                    1. - slide
-                };
+                let fade = (1. - (page - slide).abs()).max(0.);
                 ui.multiply_opacity(0.55 + 0.45 * fade);
                 match self.page {
                     Page::Watch => self.home(ui),
+                    Page::Teams => self.my_teams(ui),
                     Page::Settings => self.settings(ui),
                 }
             });

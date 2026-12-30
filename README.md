@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.66.0
+
+Follow clubs in My Teams and see one featured match per team. The completed launch logo now holds for a second.
+
 ## Version 0.65.0
 
 Your chosen logo unfolds from S to H at launch. Click or press Esc to skip. Reduced motion keeps the logo still.

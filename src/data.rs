@@ -48,8 +48,10 @@ pub fn best_logo(t: &V) -> Option<&str> {
     };
     list(&t["logos"])
         .filter_map(|x| Some((x, x["href"].as_str().filter(valid)?)))
-        .max_by_key(|(x, _)| {
+        .max_by_key(|(x, url)| {
             (
+                url.contains("/teamlogos/") && x["width"].as_u64().unwrap_or(0)>=300,
+                list(&x["rel"]).any(|r|r=="full"),
                 x["width"].as_u64().unwrap_or(0).min(512),
                 list(&x["rel"]).any(|r| r == "dark"),
             )
@@ -269,6 +271,11 @@ pub fn schedule(key: &str) -> Option<(usize, String)> {
     let (l, id) = key.split_once(':')?;
     let l = l.parse::<usize>().ok()?;
     let path = LEAGUES.get(l)?.1;
+    let path = if path.starts_with("soccer/") {
+        "soccer/all"
+    } else {
+        path
+    };
     if individual(l) {
         return None;
     }
