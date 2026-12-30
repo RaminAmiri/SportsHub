@@ -8,6 +8,7 @@ mod tray;
 use settings::Section;
 mod player;
 mod poster;
+mod ribbon;
 mod selection;
 mod sports;
 mod storage;
@@ -242,6 +243,7 @@ struct App {
     status: String,
     busy: bool,
     seq: u64,
+    launch: ribbon::Launch,
     start: Instant,
     last: Instant,
     loading: bool,
@@ -397,6 +399,7 @@ impl App {
             status: String::new(),
             busy: false,
             seq: 0,
+            launch: Default::default(),
             start: Instant::now(),
             last: Instant::now(),
             loading: false,
@@ -2074,6 +2077,12 @@ impl eframe::App for App {
             }
         }
         let cinema = !self.playing.is_empty() && !self.live.in_pip();
+        if self
+            .launch
+            .show(ctx, self.mark, self.ambient.duration(1.), cinema)
+        {
+            return;
+        }
         if cinema || self.page != Page::Watch || self.date != today() {
             self.hero.suspend(ctx.input(|i| i.time));
             self.hero.collapse = 0.;
@@ -2095,38 +2104,6 @@ impl eframe::App for App {
                     None
                 },
             );
-        }
-        if self.start.elapsed().as_millis() < 320
-            || (self.games.is_empty() && self.busy && self.start.elapsed().as_millis() < 850)
-        {
-            CentralPanel::default().show(ctx, |ui| {
-                let painter = ui.painter().clone();
-                let p = &painter;
-                let c = ui.max_rect().center();
-                style::logo(
-                    ui,
-                    Rect::from_center_size(c - vec2(0., 33.), Vec2::splat(66.)),
-                    self.mark,
-                );
-                let t = self.start.elapsed().as_secs_f32() * 5.;
-                for i in 0..28 {
-                    let a = t + i as f32 * 0.13;
-                    p.circle_filled(
-                        c + vec2(a.cos(), a.sin()) * 48. - vec2(0., 33.),
-                        3.,
-                        self.accent().gamma_multiply(i as f32 / 28.),
-                    );
-                }
-                p.text(
-                    c + vec2(0., 42.),
-                    Align2::CENTER_CENTER,
-                    "SportsHub",
-                    FontId::proportional(37.),
-                    self.ink(),
-                );
-            });
-            ctx.request_repaint();
-            return;
         }
         if !cinema {
             self.window_strip(ctx);

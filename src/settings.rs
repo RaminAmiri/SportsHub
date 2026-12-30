@@ -19,6 +19,7 @@ const SECTIONS: [(Section, &str, u32); 6] = [
 ];
 
 const RELEASES:&[(&str,&str)]=&[
+    ("0.65.0","Your chosen logo unfolds from S to H at launch. Click or press Esc to skip. Reduced motion keeps the logo still."),
     ("0.64.0","Appearance uses translucent panels. Open Streams in the player to switch sources, search channels or change audio and subtitles."),
     ("0.63.0","Solar Flare is now the default logo. Settings panels and switches pick up your ambient colours."),
     ("0.62.0","Choose your SportsHub logo from ten styles in Appearance."),

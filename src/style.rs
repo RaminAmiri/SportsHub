@@ -153,13 +153,15 @@ impl App {
     }
 }
 pub fn logo(ui: &Ui, r: Rect, index: usize) {
+    let texture = logo_texture(ui.ctx(), index);
+    Image::new((texture.id(), r.size())).paint_at(ui, r);
+}
+pub(super) fn logo_texture(ctx: &Context, index: usize) -> TextureHandle {
     let id = Id::new(("app-mark", index));
-    let texture = ui
-        .ctx()
-        .data(|d| d.get_temp::<TextureHandle>(id))
+    ctx.data(|d| d.get_temp::<TextureHandle>(id))
         .unwrap_or_else(|| {
             let icon = shared_icon(index);
-            let t = ui.ctx().load_texture(
+            let t = ctx.load_texture(
                 "SportsHub",
                 ColorImage::from_rgba_unmultiplied(
                     [icon.width as usize, icon.height as usize],
@@ -167,10 +169,9 @@ pub fn logo(ui: &Ui, r: Rect, index: usize) {
                 ),
                 TextureOptions::LINEAR,
             );
-            ui.ctx().data_mut(|d| d.insert_temp(id, t.clone()));
+            ctx.data_mut(|d| d.insert_temp(id, t.clone()));
             t
-        });
-    Image::new((texture.id(), r.size())).paint_at(ui, r);
+        })
 }
 pub fn shared_icon(index: usize) -> std::sync::Arc<IconData> {
     static ICONS: [std::sync::OnceLock<std::sync::Arc<IconData>>; MARKS.len()] =

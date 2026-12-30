@@ -19,6 +19,8 @@
 
 - [x] 0.64.0 — Appearance uses translucent panels. Open Streams in the player to switch sources, search channels or change audio and subtitles.
 
+- [x] 0.65.0 — Your chosen logo unfolds from S to H at launch. Click or press Esc to skip. Reduced motion keeps the logo still.
+
 ## Previous releases
 
 - [x] 0.47.0 — Stream recovery and window controls
