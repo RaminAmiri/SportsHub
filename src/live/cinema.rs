@@ -371,20 +371,7 @@ impl App {
                 p.circle_filled(pos2(px, y), 3., Color32::WHITE);
             }
         }
-        let right = Rect::from_center_size(
-            pos2(
-                r.right() - pad - side * 1.5 - if compact { 2. } else { 8. },
-                pos + side / 2.,
-            ),
-            vec2(side * 3. + if compact { 12. } else { 26. }, side + 4.),
-        );
-        p.rect_filled(right, 24, Color32::from_black_alpha(145));
-        p.rect_stroke(
-            right,
-            24,
-            Stroke::new(1_f32, Color32::from_white_alpha(38)),
-            StrokeKind::Inside,
-        );
+        let wide = r.width() > 640.;
         let mut bar = ui.new_child(
             UiBuilder::new()
                 .max_rect(Rect::from_min_size(
@@ -505,11 +492,56 @@ impl App {
             if button(ui, Icon::Full, "Fullscreen", side) {
                 self.display_mode(&ctx, !self.live.fullscreen)
             }
-            if button(ui, Icon::Options, "Playback controls", side) {
-                self.live.tools.controls = !self.live.tools.controls;
-            }
             if button(ui, Icon::Pip, "Picture in picture", side) {
                 self.toggle_pip(&ctx)
+            }
+            let (rect, hit) =
+                ui.allocate_exact_size(vec2(if wide { 116. } else { side }, side), Sense::click());
+            let hover =
+                ui.ctx()
+                    .animate_bool_with_time(hit.id, hit.hovered(), style::motion(ui, 0.15));
+            let paint = ui.painter();
+            let bg = Color32::from_black_alpha(148).lerp_to_gamma(hot.gamma_multiply(0.32), hover);
+            paint.rect_filled(rect, 14, bg);
+            paint.rect_stroke(
+                rect,
+                14,
+                Stroke::new(1_f32, Color32::from_white_alpha(55)),
+                StrokeKind::Inside,
+            );
+            let c = if wide {
+                rect.left_center() + vec2(23., 0.)
+            } else {
+                rect.center()
+            };
+            for y in [0., 5., 10.] {
+                let center = c + vec2(0., y - 5.);
+                let mut points = vec![
+                    center + vec2(-9., 0.),
+                    center + vec2(0., 5.),
+                    center + vec2(9., 0.),
+                ];
+                if y == 0. {
+                    points.push(center - vec2(0., 5.));
+                    points.push(points[0]);
+                }
+                paint.add(Shape::line(points, Stroke::new(1.7_f32, Color32::WHITE)));
+            }
+            if wide {
+                paint.text(
+                    rect.left_center() + vec2(42., 0.),
+                    Align2::LEFT_CENTER,
+                    "Streams",
+                    FontId::new(14., FontFamily::Name("Medium".into())),
+                    Color32::WHITE,
+                );
+            }
+            if hit
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Streams, audio and subtitles")
+                .clicked()
+            {
+                self.live.tools.controls = !self.live.tools.controls;
             }
         });
     }

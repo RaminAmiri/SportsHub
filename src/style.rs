@@ -105,7 +105,8 @@ impl App {
                         ui.painter().rect_filled(
                             r,
                             11,
-                            mix(rgb(0x101218), self.accent(), 0.07 * t),
+                            Color32::from_black_alpha(76)
+                                .lerp_to_gamma(self.accent().gamma_multiply(0.19), t),
                         );
                         logo(
                             ui,

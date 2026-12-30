@@ -4,6 +4,10 @@
 
 © 2026 [@Ramiirio](https://x.com/Ramiirio) · [Five-phase checklist](PLAN.md)
 
+## Version 0.64.0
+
+Appearance uses translucent panels. Open Streams in the player to switch sources, search channels or change audio and subtitles.
+
 ## Version 0.63.0
 
 Solar Flare is the default logo and Windows shortcut icon. Settings panels and controls respond to ambient lighting.

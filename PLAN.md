@@ -17,6 +17,8 @@
 
 - [x] 0.63.0 — Solar Flare and translucent settings
 
+- [x] 0.64.0 — Appearance uses translucent panels. Open Streams in the player to switch sources, search channels or change audio and subtitles.
+
 ## Previous releases
 
 - [x] 0.47.0 — Stream recovery and window controls

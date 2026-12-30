@@ -458,8 +458,15 @@ impl App {
                 })
                 .collect();
             if std::env::args().any(|a| a == "--cinema-test") {
-                app.channels[0].name = "SportsHub  •  Test broadcast".into();
-                app.play(0, &[]);
+                for (c, name) in app.channels.iter_mut().zip([
+                    "Arena Sports HD",
+                    "Blue Sports FHD",
+                    "Courtside 4K",
+                    "Arena Sports SD",
+                ]) {
+                    c.name = name.into();
+                }
+                app.play(0, &[0, 1, 2, 3]);
                 app.live.fixture = Some((
                     "NBA".into(),
                     "Houston Rockets vs Oklahoma City Thunder".into(),

@@ -270,30 +270,41 @@ fn field(rect: Rect, palette: [[u8; 3]; 3], base: Color32, t: f32, strength: f32
     Shape::mesh(mesh)
 }
 impl App {
+    fn appearance_panel(&mut self, ui: &mut Ui, content: impl FnOnce(&mut Self, &mut Ui)) {
+        style::glass(ui, Margin::same(14), |ui| {
+            ui.set_width(ui.available_width());
+            style::glass_controls(ui);
+            content(self, ui);
+        });
+    }
     pub(super) fn appearance(&mut self, ui: &mut Ui) {
         let width = ui.available_width();
-        if width >= 858. {
+        let palette = |app: &mut Self, ui: &mut Ui| {
+            app.themes(ui);
+            ui.add_space(6.);
+            app.logo_picker(ui);
+        };
+        let preview = |app: &mut Self, ui: &mut Ui| app.appearance_preview(ui);
+        if width >= 900. {
             let left = (width * 0.59).min(720.);
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(vec2(left, 0.), Layout::top_down(Align::Min), |ui| {
                     ui.set_width(left);
-                    self.themes(ui);
-                    self.logo_picker(ui);
-                    self.ambient_settings(ui);
+                    self.appearance_panel(ui, palette);
+                    self.appearance_panel(ui, Self::ambient_settings);
                 });
-                ui.add_space(10.);
+                ui.add_space(6.);
                 ui.vertical(|ui| {
                     ui.set_width(ui.available_width());
-                    self.appearance_preview(ui);
-                    self.display_options(ui);
+                    self.appearance_panel(ui, preview);
+                    self.appearance_panel(ui, Self::display_options);
                 });
             });
         } else {
-            self.themes(ui);
-            self.logo_picker(ui);
-            self.appearance_preview(ui);
-            self.ambient_settings(ui);
-            self.display_options(ui);
+            self.appearance_panel(ui, palette);
+            self.appearance_panel(ui, preview);
+            self.appearance_panel(ui, Self::ambient_settings);
+            self.appearance_panel(ui, Self::display_options);
         }
     }
     fn appearance_preview(&self, ui: &mut Ui) {
@@ -433,9 +444,8 @@ impl App {
         let ink = self.ink();
         let accent = self.accent();
         let base = self.base();
-        let paper = self.paper();
+        let paper = Color32::from_black_alpha(64);
         let a = &mut self.ambient;
-        ui.separator();
         ui.horizontal(|ui| {
             ui.strong("Ambient background");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

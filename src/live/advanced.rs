@@ -297,21 +297,26 @@ impl App {
             }
         }
         if self.live.tools.controls {
-            let w = (ctx.screen_rect().width() - 72.).min(456.);
-            let modal = Modal::new(Id::new("playback-controls"))
-                .backdrop_color(Color32::from_black_alpha(85))
+            let screen = ctx.screen_rect();
+            let w = (screen.width() - 68.).min(394.);
+            let accent = self.accent();
+            let id = Id::new("playback-controls");
+            let modal = Modal::new(id)
+                .area(Modal::default_area(id).anchor(Align2::RIGHT_CENTER, vec2(-16., 0.)))
+                .backdrop_color(Color32::from_black_alpha(54))
                 .frame(
                     Frame::NONE
-                        .fill(self.paper())
-                        .corner_radius(16)
-                        .stroke(Stroke::new(1_f32, Color32::from_white_alpha(32)))
-                        .inner_margin(18),
+                        .fill(Color32::from_rgba_unmultiplied(13, 16, 23, 236))
+                        .corner_radius(20)
+                        .stroke(Stroke::new(1_f32, Color32::from_white_alpha(40)))
+                        .inner_margin(16),
                 )
                 .show(ctx, |ui| {
                     ui.set_width(w);
                     style::form_spacing(ui);
+                    style::glass_controls(ui);
                     ui.horizontal(|ui| {
-                        ui.heading("Playback");
+                        ui.heading("Streams");
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui
                                 .button(RichText::new("×").size(18.))
@@ -322,117 +327,117 @@ impl App {
                             }
                         });
                     });
-                    ui.separator();
-                    ScrollArea::vertical()
-                        .id_salt("playback-options")
-                        .min_scrolled_height((ctx.screen_rect().height() - 136.).clamp(100., 340.))
-                        .max_height((ctx.screen_rect().height() - 136.).clamp(100., 520.))
-                        .scroll_bar_visibility(
-                            eframe::egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded,
-                        )
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            ui.set_width(w - 12.);
-                            let mut choice = self.live.index;
-                            ui.strong("Stream source");
-                            ComboBox::from_id_salt("stream-menu")
-                                .width(ui.available_width())
-                                .truncate()
-                                .selected_text(&self.playing)
-                                .height(176.)
-                                .show_ui(ui, |ui| {
-                                    ui.set_max_width(w - 36.);
-                                    ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
-                                    for (i, c) in self.live.queue.iter().enumerate() {
-                                        ui.selectable_value(&mut choice, i, &c.name);
-                                    }
-                                })
-                                .response
-                                .on_hover_text(&self.playing);
-                            if choice != self.live.index {
-                                self.live.index = choice;
-                                self.live.retries = 0;
-                                self.tune();
-                            }
-                            let tools = &mut self.live.tools;
-                            let field = ui.add(
+                    let tools = &mut self.live.tools;
+                    let changed = ui
+                        .horizontal(|ui| {
+                            let clear = !tools.search.is_empty();
+                            let width = ui.available_width() - if clear { 62. } else { 0. };
+                            let field = ui.add_sized(
+                                [width, 34.],
                                 TextEdit::singleline(&mut tools.search)
-                                    .hint_text("Search all channels and programs")
-                                    .desired_width(f32::INFINITY)
+                                    .hint_text("Search channels and programs")
                                     .margin(style::FIELD_MARGIN),
                             );
-                            if field.changed() {
-                                tools.results = source_search(&self.channels, &tools.search);
+                            if clear && ui.button("Clear").clicked() {
+                                tools.search.clear();
+                                true
+                            } else {
+                                field.changed()
                             }
-                            let mut chosen = None;
-                            if !tools.search.trim().is_empty() {
-                                if tools.results.is_empty() {
-                                    ui.weak("No matching channels");
+                        })
+                        .inner;
+                    if changed {
+                        tools.results = source_search(&self.channels, &tools.search);
+                    }
+                    let search = !tools.search.trim().is_empty();
+                    let count = if search {
+                        tools.results.len()
+                    } else {
+                        self.live.queue.len()
+                    };
+                    ui.horizontal(|ui| {
+                        ui.weak(if search {
+                            "Search results"
+                        } else {
+                            "Match sources"
+                        });
+                        ui.colored_label(accent, count.to_string());
+                    });
+                    let mut chosen = None;
+                    let mut switch = None;
+                    let height = (screen.height() - 252.).clamp(48., 310.);
+                    let minimum = if search { height.min(200.) } else { 44. };
+                    let mut list = ScrollArea::vertical()
+                        .id_salt(("streams", search))
+                        .max_height(height)
+                        .min_scrolled_height(minimum)
+                        .auto_shrink([false, true]);
+                    if changed {
+                        list = list.vertical_scroll_offset(0.);
+                    }
+                    if count == 0 {
+                        ui.allocate_ui(vec2(w, minimum), |ui| {
+                            ui.weak("No matches. Try a different channel name.");
+                        });
+                    } else {
+                        list.show_rows(ui, 44., count, |ui, range| {
+                            ui.set_min_height(minimum);
+                            for n in range {
+                                let c = if search {
+                                    self.channels.get(tools.results[n])
                                 } else {
-                                    let mut list = ScrollArea::vertical()
-                                        .id_salt("manual-sources")
-                                        .max_height(160.);
-                                    if field.changed() {
-                                        list = list.vertical_scroll_offset(0.);
-                                    }
-                                    list.show_rows(
-                                        ui,
-                                        ui.spacing().interact_size.y,
-                                        tools.results.len(),
-                                        |ui, range| {
-                                            for n in range {
-                                                let idx = tools.results[n];
-                                                if let Some(c) = self.channels.get(idx) {
-                                                    let label = if c.now.is_empty() {
-                                                        c.name.clone()
-                                                    } else {
-                                                        format!("{}  ·  {}", c.name, c.now)
-                                                    };
-                                                    if ui
-                                                        .add_sized(
-                                                            [
-                                                                ui.available_width(),
-                                                                ui.spacing().interact_size.y,
-                                                            ],
-                                                            Button::new(&label).truncate(),
-                                                        )
-                                                        .on_hover_text(&label)
-                                                        .clicked()
-                                                    {
-                                                        chosen = Some(idx);
-                                                    }
-                                                }
-                                            }
-                                        },
-                                    );
-                                }
-                            }
-                            if let Some(i) = chosen {
-                                let c = self.channels[i].clone();
-                                if let Some(index) =
-                                    self.live.queue.iter().position(|a| a.url == c.url)
+                                    self.live.queue.get(n)
+                                };
+                                let Some(c) = c else { continue };
+                                let active = if search {
+                                    self.live
+                                        .queue
+                                        .get(self.live.index)
+                                        .is_some_and(|a| a.url == c.url)
+                                } else {
+                                    n == self.live.index
+                                };
+                                if source_row(ui, c, active, accent, search)
+                                    && (!active || self.live.exhausted)
                                 {
-                                    self.live.index = index;
-                                } else {
-                                    self.live.fixture = None;
-                                    self.live.teams = None;
-                                    self.live.queue.insert(0, c);
-                                    self.live.index = 0;
+                                    if search {
+                                        chosen = Some(tools.results[n]);
+                                    } else {
+                                        switch = Some(n);
+                                    }
                                 }
-                                self.live.retries = 0;
-                                self.live.tools.search.clear();
-                                self.live.tools.results.clear();
-                                self.live.tools.controls = false;
-                                self.tune();
-                            }
-                            if let Some(p) = &self.player {
-                                ui.add_space(4.);
-                                ui.columns(2, |cols| {
-                                    tracks(&mut cols[0], p, "audio", "aid", "Audio");
-                                    tracks(&mut cols[1], p, "sub", "sid", "Subtitles");
-                                });
                             }
                         });
+                    }
+                    if let Some(index) = switch {
+                        self.live.index = index;
+                        self.live.retries = 0;
+                        self.live.tools.controls = false;
+                        self.tune();
+                    }
+                    if let Some(i) = chosen {
+                        let c = self.channels[i].clone();
+                        if let Some(index) = self.live.queue.iter().position(|a| a.url == c.url) {
+                            self.live.index = index;
+                        } else {
+                            self.live.fixture = None;
+                            self.live.teams = None;
+                            self.live.queue.insert(0, c);
+                            self.live.index = 0;
+                        }
+                        self.live.retries = 0;
+                        self.live.tools.search.clear();
+                        self.live.tools.results.clear();
+                        self.live.tools.controls = false;
+                        self.tune();
+                    }
+                    if let Some(p) = &self.player {
+                        ui.separator();
+                        ui.columns(2, |cols| {
+                            tracks(&mut cols[0], p, "audio", "aid", "Audio");
+                            tracks(&mut cols[1], p, "sub", "sid", "Subtitles");
+                        });
+                    }
                 });
             if modal.should_close() {
                 self.live.tools.controls = false;
@@ -467,4 +472,106 @@ fn searches_entire_playlist() {
     assert_eq!(source_search(&channels, "arsenal UK sky"), vec![17]);
     assert!(source_search(&channels, "  ").is_empty());
     assert!(source_search(&channels, "missing").is_empty());
+}
+
+fn source_row(ui: &mut Ui, c: &Channel, active: bool, accent: Color32, search: bool) -> bool {
+    let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width() - 10., 44.), Sense::click());
+    hit.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, active, &c.name));
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(hit.id, hit.hovered(), style::motion(ui, 0.14));
+    let p = ui.painter_at(r);
+    p.rect_filled(
+        r,
+        11,
+        if active {
+            accent.gamma_multiply(0.17)
+        } else {
+            Color32::from_white_alpha((5. + 15. * t) as u8)
+        },
+    );
+    let center = r.left_center() + vec2(21., 0.);
+    if active {
+        for (x, h) in [(-5., 4.), (0., 8.), (5., 5.)] {
+            p.rect_filled(
+                Rect::from_center_size(center + vec2(x, 0.), vec2(2.8, h * 2.)),
+                2,
+                accent,
+            );
+        }
+    } else {
+        p.add(Shape::convex_polygon(
+            vec![
+                center + vec2(-4., -6.),
+                center + vec2(6., 0.),
+                center + vec2(-4., 6.),
+            ],
+            Color32::from_white_alpha(180),
+            Stroke::NONE,
+        ));
+    }
+    let quality = variant(&c.name).1;
+    let tag = if active {
+        "Selected"
+    } else if quality == "Auto" {
+        ""
+    } else {
+        quality
+    };
+    let mut name = c.name.trim();
+    if !tag.is_empty() {
+        let chip = Rect::from_center_size(
+            r.right_center() - vec2(if active { 44. } else { 32. }, 0.),
+            vec2(if active { 68. } else { 44. }, 23.),
+        );
+        p.rect_filled(
+            chip,
+            7,
+            if active {
+                accent.gamma_multiply(0.13)
+            } else {
+                Color32::from_black_alpha(70)
+            },
+        );
+        p.text(
+            chip.center(),
+            Align2::CENTER_CENTER,
+            tag,
+            FontId::proportional(12.),
+            if active { accent } else { Color32::WHITE },
+        );
+        if !active {
+            if let Some((title, last)) = name.rsplit_once(' ') {
+                if last.eq_ignore_ascii_case(tag) && !title.trim().is_empty() {
+                    name = title;
+                }
+            }
+        }
+    }
+    let detail = search && !c.now.is_empty();
+    let width = r.width()
+        - if tag.is_empty() {
+            48.
+        } else if active {
+            128.
+        } else {
+            102.
+        };
+    let line = |text: &str, y: f32, size: f32, color: Color32| {
+        let mut job = eframe::egui::text::LayoutJob::simple_singleline(
+            text.to_owned(),
+            FontId::proportional(size),
+            color,
+        );
+        job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(width);
+        let g = ui.fonts(|f| f.layout_job(job));
+        p.galley(r.left_center() + vec2(40., y - g.size().y / 2.), g, color);
+    };
+    line(name, if detail { -8. } else { 0. }, 14., Color32::WHITE);
+    if detail {
+        line(&c.now, 9., 12., Color32::LIGHT_GRAY);
+    }
+    hit.on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(&c.name)
+        .clicked()
 }
